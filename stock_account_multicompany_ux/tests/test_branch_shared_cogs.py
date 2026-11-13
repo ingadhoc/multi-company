@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from odoo import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
 
@@ -302,8 +304,8 @@ class TestBranchSharedCogs(TransactionCase):
             self.assertTrue(product.is_cost_shared_from_parent)
             self.assertEqual(product.parent_standard_price, 500.0)
 
-    def _create_done_receipt(self, company, origin):
-        """Done receipt of 10 units in a picking with the given origin.
+    def _create_done_receipt(self, company, origin, quantity=10.0):
+        """Done receipt of `quantity` units (10 by default) in a picking with the given origin.
 
         The branch's warehouse is archived (shared valuation is for stock on the
         parent): its locations still receive the move this test needs.
@@ -327,7 +329,7 @@ class TestBranchSharedCogs(TransactionCase):
                         Command.create(
                             {
                                 "product_id": self.product.id,
-                                "product_uom_qty": 10.0,
+                                "product_uom_qty": quantity,
                                 "location_id": self.env.ref("stock.stock_location_suppliers").id,
                                 "location_dest_id": warehouse.lot_stock_id.id,
                                 "company_id": company.id,
@@ -338,7 +340,7 @@ class TestBranchSharedCogs(TransactionCase):
             )
         )
         picking.action_confirm()
-        picking.move_ids.quantity = 10.0
+        picking.move_ids.quantity = quantity
         picking.move_ids.picked = True
         picking.move_ids._action_done()
         return picking.move_ids
@@ -358,6 +360,64 @@ class TestBranchSharedCogs(TransactionCase):
         )
 
         self.assertEqual(price_unit, 100.0)
+
+    def test_inventory_cost_difference_uses_given_quantity(self):
+        """The difference is valued on the invoiced quantity, not on every move of the line."""
+        self.product.with_company(self.parent_company).standard_price = 100.0
+        self._create_done_receipt(self.parent_company, "PO71584D")
+        # A cost the branch kept from before the category was shared: a branch user cannot set it.
+        self.product.with_company(self.branch_company).with_context(disable_auto_revaluation=True).standard_price = 60.0
+        branch_move = self._create_done_receipt(self.branch_company, "PO71584D")
+
+        difference = branch_move._get_inventory_cost_difference(self.branch_company, self.parent_company, 4.0)
+
+        self.assertEqual(difference, (100.0 - 60.0) * 4.0)
+
+    def _setup_difference_scenario(self, delivered_qty):
+        """Parent cost 100, a branch cost of 60, and `delivered_qty` units delivered by the branch."""
+        self.price_difference_account = self._create_account("PD71584", "Price Difference", "expense")
+        self.categ.with_company(
+            self.parent_company
+        ).property_price_difference_account_id = self.price_difference_account
+        self.product.with_company(self.parent_company).standard_price = 100.0
+        self._create_done_receipt(self.parent_company, "PO71584E")
+        self.product.with_company(self.branch_company).with_context(disable_auto_revaluation=True).standard_price = 60.0
+        return self._create_done_receipt(self.branch_company, "PO71584E", delivered_qty)
+
+    def _post_over_moves(self, invoice, moves):
+        """Post the invoice as if its lines came from the given stock moves; return the booked difference."""
+        with patch.object(type(self.env["account.move.line"]), "_get_stock_moves", lambda lines: moves):
+            invoice.action_post()
+        difference_lines = invoice.line_ids.filtered(
+            lambda line: line.display_type == "cogs" and line.account_id == self.price_difference_account
+        )
+        return sum(difference_lines.mapped("balance"))
+
+    def test_partial_invoices_book_the_difference_on_their_own_quantity(self):
+        """Deliver 10 and invoice 4 and then 6: each invoice books the difference of its own units."""
+        moves = self._setup_difference_scenario(delivered_qty=10.0)
+
+        first = self._create_branch_invoice(quantity=4.0)
+        second = self._create_branch_invoice(quantity=6.0)
+
+        self.assertEqual(self._post_over_moves(first, moves), (100.0 - 60.0) * 4.0)
+        self.assertEqual(self._post_over_moves(second, moves), (100.0 - 60.0) * 6.0)
+
+    def test_invoice_of_more_than_delivered_books_the_difference_on_the_invoiced_quantity(self):
+        """Invoicing 10 with 4 delivered books the difference of the 10: it is only booked when invoicing."""
+        moves = self._setup_difference_scenario(delivered_qty=4.0)
+
+        invoice = self._create_branch_invoice(quantity=10.0)
+
+        self.assertEqual(self._post_over_moves(invoice, moves), (100.0 - 60.0) * 10.0)
+
+    def test_invoice_before_any_delivery_books_no_difference(self):
+        """Without done moves there is no pair: the difference of those units is not booked later either."""
+        self._setup_difference_scenario(delivered_qty=10.0)
+
+        invoice = self._create_branch_invoice(quantity=4.0)
+
+        self.assertEqual(self._post_over_moves(invoice, self.env["stock.move"]), 0.0)
 
     def test_branch_only_user_gets_stock_accounting_value(self):
         """A user without access to the parent can compute the branch stock valuation."""
