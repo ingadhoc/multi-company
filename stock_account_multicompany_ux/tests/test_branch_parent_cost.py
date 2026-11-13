@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
@@ -51,7 +53,7 @@ class TestBranchParentCost(TransactionCase):
                         "product_id": product.id,
                         "location_id": self.supplier_location.id,
                         "location_dest_id": warehouse.lot_stock_id.id,
-                        "product_uom": product.uom_id.id,
+                        "uom_id": product.uom_id.id,
                         "product_uom_qty": quantity,
                         "picking_type_id": warehouse.in_type_id.id,
                         "price_unit": unit_cost,
@@ -192,6 +194,8 @@ class TestBranchParentCost(TransactionCase):
         )
         entry.action_post()
         accounts = {self.product: {"valuation": account}}
+        ResCompany = self.registry["res.company"]
 
-        self.assertEqual(self.branch.stock_accounting_value(accounts)[account], 500.0)
-        self.assertFalse(self.parent.stock_accounting_value(accounts).get(account))
+        with patch.object(ResCompany, "_get_accounts_by_product", lambda self, at_date=None: accounts):
+            self.assertEqual(self.branch.get_inventory_accounting_value()[account], 500.0)
+            self.assertFalse(self.parent.get_inventory_accounting_value().get(account))

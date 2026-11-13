@@ -3,7 +3,7 @@
     <record id="product_category_form_view_stock_valuation_shared" model="ir.ui.view">
         <field name="name">product.category.form.stock.valuation.shared.branches</field>
         <field name="model">product.category</field>
-        <field name="inherit_id" ref="stock_account.view_category_property_form_stock"/>
+        <field name="inherit_id" ref="account.view_category_property_form"/>
         <field name="arch" type="xml">
             <field name="property_cost_method" position="attributes">
                 <attribute name="readonly">is_valuation_shared_from_parent</attribute>
