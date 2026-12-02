@@ -28,7 +28,7 @@ msgid ""
 msgstr ""
 "%(branch)s es sucursal de %(root)s, que comparte con sus sucursales la "
 "valoración de inventario de %(count)s categorías de productos (por ejemplo, "
-"%(categories)s). Ese esquema es solo para stock en la compañía padre, así "
+"%(categories)s). Ese esquema es solo para stock en la compañía matriz, así "
 "que una sucursal no puede tener almacén. Primero elija otra opción de "
 "«Valoración de inventario compartida con las sucursales» en esas categorías."
 
@@ -42,8 +42,8 @@ msgid ""
 "these branches will not work as expected until they have one again, or the "
 "categories use another option."
 msgstr ""
-"%(branches)s ya no tienen un almacén activo, pero su compañía padre valúa "
-"algunas categorías de productos con «Costo de la padre, stock en las "
+"%(branches)s ya no tienen un almacén activo, pero su compañía matriz valúa "
+"algunas categorías de productos con «Costo de la matriz, stock en las "
 "sucursales». Esa opción necesita un almacén en cada sucursal: el stock y el "
 "costo de estas sucursales no van a funcionar bien hasta que vuelvan a tener "
 "uno, o hasta que las categorías usen otra opción."
@@ -61,7 +61,7 @@ msgid ""
 "'Parent's cost, stock on the branches' needs a warehouse on every branch of "
 "%(root)s. These branches have none: %(branches)s."
 msgstr ""
-"«Costo de la padre, stock en las sucursales» necesita un almacén en cada "
+"«Costo de la matriz, stock en las sucursales» necesita un almacén en cada "
 "sucursal de %(root)s. Estas sucursales no tienen ninguno: %(branches)s."
 
 #. module: stock_account_multicompany_ux
@@ -73,7 +73,7 @@ msgid ""
 "%(branches)s. Their stock would be valued at each branch's own cost, so the "
 "valuation cannot be shared this way."
 msgstr ""
-"«Stock en la padre» es para stock en la compañía padre y sucursales que solo"
+"«Stock en la matriz» es para stock en la compañía matriz y sucursales que solo"
 " facturan. Estas sucursales de %(root)s tienen almacenes activos: "
 "%(branches)s. Su stock se valuaría al costo propio de cada sucursal, así que"
 " la valoración no se puede compartir de esta forma."
@@ -107,12 +107,12 @@ msgstr "Sucursal sin almacén"
 #. module: stock_account_multicompany_ux
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__can_share_parent_cost
 msgid "Can Share Parent Cost"
-msgstr "Puede compartir el costo de la padre"
+msgstr "Puede compartir el costo de la matriz"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__can_share_parent_stock
 msgid "Can Share Parent Stock"
-msgstr "Puede compartir el stock de la padre"
+msgstr "Puede compartir el stock de la matriz"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model,name:stock_account_multicompany_ux.model_res_company
@@ -167,16 +167,15 @@ msgstr ""
 #. module: stock_account_multicompany_ux
 #: model_terms:ir.ui.view,arch_db:stock_account_multicompany_ux.product_category_form_view_stock_valuation_shared
 msgid ""
-"Every branch keeps stock in its own warehouses, valued at standard cost with\n"
-"                    this company's cost and with its own inventory valuation. The branches' purchases do not change\n"
-"                    the cost, and an average cost here counts the branches' quantities too.\n"
+"Every branch keeps stock in its own warehouses, always valued at the parent\n"
+"                    company's cost. The branches' purchases and stock moves do not change the cost,\n"
+"                    and an average cost here counts the branches' quantities too.\n"
 "                    Only while every branch has a warehouse."
 msgstr ""
-"Cada sucursal tiene stock en sus propios almacenes, valuado a costo estándar"
-" con el costo de esta compañía y con su propia valoración de inventario. Las"
-" compras de las sucursales no cambian el costo, y un costo promedio acá "
-"cuenta también las cantidades de las sucursales. Solo mientras cada sucursal"
-" tenga un almacén."
+"Cada sucursal tiene stock en sus propios almacenes, valuado siempre al costo"
+" de la compañía matriz. Las compras y movimientos de stock de las sucursales"
+" no cambian el costo, y un costo promedio acá cuenta también las cantidades "
+"de las sucursales. Solo mientras cada sucursal tenga un almacén."
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_account_move__id
@@ -205,7 +204,7 @@ msgstr ""
 #. module: stock_account_multicompany_ux
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__is_valuation_shared_from_parent
 msgid "Is Valuation Shared From Parent"
-msgstr "Valoración compartida por la padre"
+msgstr "Valoración compartida por la matriz"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model,name:stock_account_multicompany_ux.model_account_move
@@ -246,24 +245,24 @@ msgid ""
 "\n"
 "This field is company-dependent: it is edited on the group's root company and synced down to its branches, so each company group can decide independently which categories are shared."
 msgstr ""
-"No compartida: la padre y cada sucursal valúan su stock por separado.\n"
+"No compartida: la matriz y cada sucursal valúan su stock por separado.\n"
 "\n"
-"Stock en la padre: para una compañía padre que tiene el stock y las compras mientras sus sucursales solo facturan (por ejemplo, una sucursal para facturar en B). Las sucursales toman el método de costo, la valoración y las cuentas de la padre, no los pueden cambiar, y sus facturas toman el costo de mercadería vendida al costo de la padre. Solo mientras ninguna sucursal tenga almacén.\n"
+"Stock en la matriz: para una compañía matriz que tiene el stock y las compras mientras sus sucursales solo facturan (por ejemplo, una sucursal para facturar en B). Las sucursales toman el método de costo, la valoración y las cuentas de la matriz, no los pueden cambiar, y sus facturas toman el costo de mercadería vendida al costo de la matriz. Solo mientras ninguna sucursal tenga almacén.\n"
 "\n"
-"Costo de la padre, stock en las sucursales: cada sucursal tiene stock en sus propios almacenes, valuado a costo estándar use lo que use la padre, con su propia valoración de inventario (periódica o perpetua). El costo es el de la padre: lo fijan las compras de la padre, las compras de las sucursales no lo cambian, y un costo promedio en la padre cuenta también las cantidades de las sucursales. Solo mientras cada sucursal tenga un almacén.\n"
+"Costo de la matriz, stock en las sucursales: cada sucursal tiene stock en sus propios almacenes, valuado a costo estándar use lo que use la matriz, con su propia valoración de inventario (periódica o perpetua). El costo es el de la matriz: lo fijan las compras de la matriz, las compras de las sucursales no lo cambian, y un costo promedio en la matriz cuenta también las cantidades de las sucursales. Solo mientras cada sucursal tenga un almacén.\n"
 "\n"
 "Este campo depende de la compañía: se edita en la compañía raíz del grupo y se copia a sus sucursales, así cada grupo de compañías decide qué categorías comparte."
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__parent_shared_valuation
 msgid "Parent Shared Valuation"
-msgstr "Valoración compartida por la padre"
+msgstr "Valoración compartida por la matriz"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model.fields.selection,name:stock_account_multicompany_ux.selection__product_category__parent_shared_valuation__parent_cost
 #: model:ir.model.fields.selection,name:stock_account_multicompany_ux.selection__product_category__shared_to_branches__parent_cost
 msgid "Parent's cost, stock on the branches"
-msgstr "Costo de la padre, stock en las sucursales"
+msgstr "Costo de la matriz, stock en las sucursales"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model,name:stock_account_multicompany_ux.model_product_template
@@ -303,7 +302,7 @@ msgstr ""
 #: model:ir.model.fields.selection,name:stock_account_multicompany_ux.selection__product_category__parent_shared_valuation__parent_stock
 #: model:ir.model.fields.selection,name:stock_account_multicompany_ux.selection__product_category__shared_to_branches__parent_stock
 msgid "Stock on the parent"
-msgstr "Stock en la padre"
+msgstr "Stock en la matriz"
 
 #. module: stock_account_multicompany_ux
 #. odoo-python
@@ -338,9 +337,9 @@ msgid ""
 "                    this branch on its own, set \"Shared Stock Valuation to Branches\" to\n"
 "                    \"Not shared\" on the parent company."
 msgstr ""
-"La compañía padre fija esta valoración para sus sucursales. Para configurar "
+"La compañía matriz fija esta valoración para sus sucursales. Para configurar "
 "esta sucursal por separado, ponga «Valoración de inventario compartida con "
-"las sucursales» en «No compartida» en la compañía padre."
+"las sucursales» en «No compartida» en la compañía matriz."
 
 #. module: stock_account_multicompany_ux
 #: model_terms:ir.ui.view,arch_db:stock_account_multicompany_ux.product_category_form_view_stock_valuation_shared
@@ -350,7 +349,7 @@ msgid ""
 "                    needs one on every branch."
 msgstr ""
 "Esta opción no coincide con los almacenes de las sucursales: «Stock en la "
-"padre» necesita que ninguna sucursal tenga almacén, y «Costo de la padre, "
+"matriz» necesita que ninguna sucursal tenga almacén, y «Costo de la matriz, "
 "stock en las sucursales» necesita uno en cada sucursal."
 
 #. module: stock_account_multicompany_ux
@@ -392,7 +391,7 @@ msgid ""
 "True when the active company is a parent with branches and every branch has "
 "an active warehouse."
 msgstr ""
-"Verdadero cuando la compañía activa es una padre con sucursales y cada "
+"Verdadero cuando la compañía activa es una matriz con sucursales y cada "
 "sucursal tiene un almacén activo."
 
 #. module: stock_account_multicompany_ux
@@ -402,8 +401,8 @@ msgid ""
 "active warehouse: its stock lives on the parent and the branches only "
 "invoice."
 msgstr ""
-"Verdadero cuando la compañía activa es una padre con sucursales y ninguna "
-"sucursal tiene un almacén activo: su stock está en la padre y las sucursales"
+"Verdadero cuando la compañía activa es una matriz con sucursales y ninguna "
+"sucursal tiene un almacén activo: su stock está en la matriz y las sucursales"
 " solo facturan."
 
 #. module: stock_account_multicompany_ux
