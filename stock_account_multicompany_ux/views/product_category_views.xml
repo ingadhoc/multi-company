@@ -50,9 +50,9 @@
                     colspan="2"
                     invisible="shared_to_branches != 'parent_cost' or is_branch_company"
                 >
-                    Every branch keeps stock in its own warehouses, valued at standard cost with
-                    this company's cost and with its own inventory valuation. The branches' purchases do not change
-                    the cost, and an average cost here counts the branches' quantities too.
+                    Every branch keeps stock in its own warehouses, always valued at the parent
+                    company's cost. The branches' purchases and stock moves do not change the cost,
+                    and an average cost here counts the branches' quantities too.
                     Only while every branch has a warehouse.
                 </div>
                 <div

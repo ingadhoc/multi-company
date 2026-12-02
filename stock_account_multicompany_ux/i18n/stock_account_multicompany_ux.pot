@@ -150,9 +150,9 @@ msgstr ""
 #. module: stock_account_multicompany_ux
 #: model_terms:ir.ui.view,arch_db:stock_account_multicompany_ux.product_category_form_view_stock_valuation_shared
 msgid ""
-"Every branch keeps stock in its own warehouses, valued at standard cost with\n"
-"                    this company's cost and with its own inventory valuation. The branches' purchases do not change\n"
-"                    the cost, and an average cost here counts the branches' quantities too.\n"
+"Every branch keeps stock in its own warehouses, always valued at the parent\n"
+"                    company's cost. The branches' purchases and stock moves do not change the cost,\n"
+"                    and an average cost here counts the branches' quantities too.\n"
 "                    Only while every branch has a warehouse."
 msgstr ""
 
