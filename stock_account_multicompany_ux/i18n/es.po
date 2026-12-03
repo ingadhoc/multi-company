@@ -1,0 +1,416 @@
+# Translation of Odoo Server.
+# This file contains the translation of the following modules:
+# 	* stock_account_multicompany_ux
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Odoo Server 19.0+e\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-08-03 18:42+0000\n"
+"PO-Revision-Date: 2026-08-03 18:42+0000\n"
+"Last-Translator: Automatically generated\n"
+"Language-Team: none\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: \n"
+"Plural-Forms: nplurals=2; plural=n != 1;\n"
+
+#. module: stock_account_multicompany_ux
+#. odoo-python
+#: code:addons/stock_account_multicompany_ux/models/stock_warehouse.py:0
+msgid ""
+"%(branch)s is a branch of %(root)s, which shares the stock valuation of "
+"%(count)s product categories to its branches (for example, %(categories)s). "
+"That setup is meant for stock on the parent company only, so a branch cannot"
+" have a warehouse. Set 'Shared Stock Valuation to Branches' to another "
+"option on those categories first."
+msgstr ""
+"%(branch)s es sucursal de %(root)s, que comparte con sus sucursales la "
+"valoración de inventario de %(count)s categorías de productos (por ejemplo, "
+"%(categories)s). Ese esquema es solo para stock en la compañía matriz, así "
+"que una sucursal no puede tener almacén. Primero elija otra opción de "
+"«Valoración de inventario compartida con las sucursales» en esas categorías."
+
+#. module: stock_account_multicompany_ux
+#. odoo-python
+#: code:addons/stock_account_multicompany_ux/models/stock_warehouse.py:0
+msgid ""
+"%(branches)s no longer have an active warehouse, but their parent company "
+"values some product categories with 'Parent's cost, stock on the branches'. "
+"That option needs a warehouse on every branch: the stock and the cost of "
+"these branches will not work as expected until they have one again, or the "
+"categories use another option."
+msgstr ""
+"%(branches)s ya no tienen un almacén activo, pero su compañía matriz valúa "
+"algunas categorías de productos con «Costo de la matriz, stock en las "
+"sucursales». Esa opción necesita un almacén en cada sucursal: el stock y el "
+"costo de estas sucursales no van a funcionar bien hasta que vuelvan a tener "
+"uno, o hasta que las categorías usen otra opción."
+
+#. module: stock_account_multicompany_ux
+#. odoo-python
+#: code:addons/stock_account_multicompany_ux/models/product_category.py:0
+msgid "%(company)s has no branches to share its cost with."
+msgstr "%(company)s no tiene sucursales con las que compartir su costo."
+
+#. module: stock_account_multicompany_ux
+#. odoo-python
+#: code:addons/stock_account_multicompany_ux/models/product_category.py:0
+msgid ""
+"'Parent's cost, stock on the branches' needs a warehouse on every branch of "
+"%(root)s. These branches have none: %(branches)s."
+msgstr ""
+"«Costo de la matriz, stock en las sucursales» necesita un almacén en cada "
+"sucursal de %(root)s. Estas sucursales no tienen ninguno: %(branches)s."
+
+#. module: stock_account_multicompany_ux
+#. odoo-python
+#: code:addons/stock_account_multicompany_ux/models/product_category.py:0
+msgid ""
+"'Stock on the parent' is meant for stock on the parent company and branches "
+"that only invoice. These branches of %(root)s have active warehouses: "
+"%(branches)s. Their stock would be valued at each branch's own cost, so the "
+"valuation cannot be shared this way."
+msgstr ""
+"«Stock en la matriz» es para stock en la compañía matriz y sucursales que solo"
+" facturan. Estas sucursales de %(root)s tienen almacenes activos: "
+"%(branches)s. Su stock se valuaría al costo propio de cada sucursal, así que"
+" la valoración no se puede compartir de esta forma."
+
+#. module: stock_account_multicompany_ux
+#: model:res.groups,name:stock_account_multicompany_ux.group_stock_all_branches
+msgid "All Branches"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:res.groups,comment:stock_account_multicompany_ux.group_stock_all_branches
+msgid ""
+"Allows the user to see the stock detail of the whole parent/branches company"
+" scheme, even for companies they cannot access. The quantity on hand keeps "
+"showing the user's own companies; it is the location breakdown that lists "
+"every warehouse of the group. Read only: the user still cannot write on the "
+"other companies' records."
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:res.groups.privilege,name:stock_account_multicompany_ux.res_groups_privilege_branch_stock
+msgid "Branch Stock"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#. odoo-python
+#: code:addons/stock_account_multicompany_ux/models/stock_warehouse.py:0
+msgid "Branch without warehouse"
+msgstr "Sucursal sin almacén"
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__can_share_parent_cost
+msgid "Can Share Parent Cost"
+msgstr "Puede compartir el costo de la matriz"
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__can_share_parent_stock
+msgid "Can Share Parent Stock"
+msgstr "Puede compartir el stock de la matriz"
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model,name:stock_account_multicompany_ux.model_res_company
+msgid "Companies"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__company_has_branches
+msgid "Company Has Branches"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model_terms:ir.ui.view,arch_db:stock_account_multicompany_ux.product_template_form_view_shared_cost
+#: model_terms:ir.ui.view,arch_db:stock_account_multicompany_ux.product_variant_easy_edit_view_shared_cost
+msgid "Cost"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_product__parent_standard_price
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_template__parent_standard_price
+msgid "Cost (Parent Company)"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#. odoo-python
+#: code:addons/stock_account_multicompany_ux/models/product_product.py:0
+msgid "Cost set by %(company)s"
+msgstr "Costo fijado por %(company)s"
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,help:stock_account_multicompany_ux.field_product_product__parent_standard_price
+#: model:ir.model.fields,help:stock_account_multicompany_ux.field_product_template__parent_standard_price
+msgid ""
+"Costo de solo lectura que se muestra en las branches para productos cuya "
+"categoría está compartida a branches. El valor se toma de la compañía raíz "
+"del grupo, de modo que todo el grupo muestre un único costo unificado."
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_account_move__display_name
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_account_move_line__display_name
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__display_name
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_product__display_name
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_template__display_name
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_res_company__display_name
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_res_users__display_name
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_stock_move__display_name
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_stock_warehouse__display_name
+msgid "Display Name"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model_terms:ir.ui.view,arch_db:stock_account_multicompany_ux.product_category_form_view_stock_valuation_shared
+msgid ""
+"Every branch keeps stock in its own warehouses, always valued at the parent\n"
+"                    company's cost. The branches' purchases and stock moves do not change the cost,\n"
+"                    and an average cost here counts the branches' quantities too.\n"
+"                    Only while every branch has a warehouse."
+msgstr ""
+"Cada sucursal tiene stock en sus propios almacenes, valuado siempre al costo"
+" de la compañía matriz. Las compras y movimientos de stock de las sucursales"
+" no cambian el costo, y un costo promedio acá cuenta también las cantidades "
+"de las sucursales. Solo mientras cada sucursal tenga un almacén."
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_account_move__id
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_account_move_line__id
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__id
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_product__id
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_template__id
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_res_company__id
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_res_users__id
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_stock_move__id
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_stock_warehouse__id
+msgid "ID"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__is_branch_company
+msgid "Is Branch Company"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_product__is_cost_shared_from_parent
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_template__is_cost_shared_from_parent
+msgid "Is Cost Shared From Parent"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__is_valuation_shared_from_parent
+msgid "Is Valuation Shared From Parent"
+msgstr "Valoración compartida por la matriz"
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model,name:stock_account_multicompany_ux.model_account_move
+msgid "Journal Entry"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model,name:stock_account_multicompany_ux.model_account_move_line
+msgid "Journal Item"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model_terms:ir.ui.view,arch_db:stock_account_multicompany_ux.product_category_form_view_stock_valuation_shared
+msgid ""
+"Meant for stock and purchases on this company with branches that only\n"
+"                    invoice: the branches take this valuation and invoice the cost of goods\n"
+"                    sold at this company's cost. Only while no branch has a warehouse."
+msgstr ""
+"Pensado para stock y compras en esta compañía con sucursales que solo "
+"facturan: las sucursales toman esta valoración y facturan el costo de "
+"mercadería vendida al costo de esta compañía. Solo mientras ninguna sucursal"
+" tenga almacén."
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields.selection,name:stock_account_multicompany_ux.selection__product_category__parent_shared_valuation__none
+#: model:ir.model.fields.selection,name:stock_account_multicompany_ux.selection__product_category__shared_to_branches__none
+msgid "Not shared"
+msgstr "No compartida"
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,help:stock_account_multicompany_ux.field_product_category__shared_to_branches
+msgid ""
+"Not shared: the parent and each branch value their stock on their own.\n"
+"\n"
+"Stock on the parent: for a parent company that keeps the stock and the purchases while its branches only invoice (for example, a branch to invoice in B). The branches take the costing method, valuation and accounts of the parent, cannot change them, and their invoices take the cost of goods sold at the parent's cost. Only while no branch has a warehouse.\n"
+"\n"
+"Parent's cost, stock on the branches: every branch keeps stock in its own warehouses, valued at standard cost whatever the parent uses, with its own inventory valuation (periodic or perpetual). The cost is the parent's one: the parent's purchases set it, the branches' purchases do not change it, and an average cost on the parent counts the quantities of the branches too. Only while every branch has a warehouse.\n"
+"\n"
+"This field is company-dependent: it is edited on the group's root company and synced down to its branches, so each company group can decide independently which categories are shared."
+msgstr ""
+"No compartida: la matriz y cada sucursal valúan su stock por separado.\n"
+"\n"
+"Stock en la matriz: para una compañía matriz que tiene el stock y las compras mientras sus sucursales solo facturan (por ejemplo, una sucursal para facturar en B). Las sucursales toman el método de costo, la valoración y las cuentas de la matriz, no los pueden cambiar, y sus facturas toman el costo de mercadería vendida al costo de la matriz. Solo mientras ninguna sucursal tenga almacén.\n"
+"\n"
+"Costo de la matriz, stock en las sucursales: cada sucursal tiene stock en sus propios almacenes, valuado a costo estándar use lo que use la matriz, con su propia valoración de inventario (periódica o perpetua). El costo es el de la matriz: lo fijan las compras de la matriz, las compras de las sucursales no lo cambian, y un costo promedio en la matriz cuenta también las cantidades de las sucursales. Solo mientras cada sucursal tenga un almacén.\n"
+"\n"
+"Este campo depende de la compañía: se edita en la compañía raíz del grupo y se copia a sus sucursales, así cada grupo de compañías decide qué categorías comparte."
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__parent_shared_valuation
+msgid "Parent Shared Valuation"
+msgstr "Valoración compartida por la matriz"
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields.selection,name:stock_account_multicompany_ux.selection__product_category__parent_shared_valuation__parent_cost
+#: model:ir.model.fields.selection,name:stock_account_multicompany_ux.selection__product_category__shared_to_branches__parent_cost
+msgid "Parent's cost, stock on the branches"
+msgstr "Costo de la matriz, stock en las sucursales"
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model,name:stock_account_multicompany_ux.model_product_template
+msgid "Product"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model,name:stock_account_multicompany_ux.model_product_category
+msgid "Product Category"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model,name:stock_account_multicompany_ux.model_product_product
+msgid "Product Variant"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__shared_to_branches
+msgid "Shared Stock Valuation to Branches"
+msgstr "Valoración de inventario compartida con las sucursales"
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,help:stock_account_multicompany_ux.field_product_category__parent_shared_valuation
+msgid ""
+"Shared valuation the root company sets for this category, seen from a "
+"branch."
+msgstr ""
+"Valoración compartida que la compañía raíz fija para esta categoría, vista "
+"desde una sucursal."
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model,name:stock_account_multicompany_ux.model_stock_move
+msgid "Stock Move"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields.selection,name:stock_account_multicompany_ux.selection__product_category__parent_shared_valuation__parent_stock
+#: model:ir.model.fields.selection,name:stock_account_multicompany_ux.selection__product_category__shared_to_branches__parent_stock
+msgid "Stock on the parent"
+msgstr "Stock en la matriz"
+
+#. module: stock_account_multicompany_ux
+#. odoo-python
+#: code:addons/stock_account_multicompany_ux/models/product_product.py:0
+msgid ""
+"The cost of %(products)s is shared to branches by %(root)s. Change it on "
+"%(root)s, or set 'Shared Stock Valuation to Branches' to 'Not shared' on its"
+" category to manage each branch's cost on its own."
+msgstr ""
+"El costo de %(products)s lo comparte %(root)s con sus sucursales. Cámbielo "
+"en %(root)s, o ponga «Valoración de inventario compartida con las "
+"sucursales» en «No compartida» en su categoría para manejar el costo de cada"
+" sucursal por separado."
+
+#. module: stock_account_multicompany_ux
+#. odoo-python
+#: code:addons/stock_account_multicompany_ux/models/product_category.py:0
+msgid ""
+"The inventory valuation of %(categories)s is shared to branches by %(root)s."
+" Change it on %(root)s, or set 'Shared Stock Valuation to Branches' to 'Not "
+"shared' there to configure each branch on its own."
+msgstr ""
+"La valoración de inventario de %(categories)s la comparte %(root)s con sus "
+"sucursales. Cámbiela en %(root)s, o ponga allí «Valoración de inventario "
+"compartida con las sucursales» en «No compartida» para configurar cada "
+"sucursal por separado."
+
+#. module: stock_account_multicompany_ux
+#: model_terms:ir.ui.view,arch_db:stock_account_multicompany_ux.product_category_form_view_stock_valuation_shared
+msgid ""
+"The parent company sets this valuation for its branches. To configure\n"
+"                    this branch on its own, set \"Shared Stock Valuation to Branches\" to\n"
+"                    \"Not shared\" on the parent company."
+msgstr ""
+"La compañía matriz fija esta valoración para sus sucursales. Para configurar "
+"esta sucursal por separado, ponga «Valoración de inventario compartida con "
+"las sucursales» en «No compartida» en la compañía matriz."
+
+#. module: stock_account_multicompany_ux
+#: model_terms:ir.ui.view,arch_db:stock_account_multicompany_ux.product_category_form_view_stock_valuation_shared
+msgid ""
+"This option does not fit the warehouses of the branches: \"Stock on the parent\"\n"
+"                    needs no warehouse on any branch, and \"Parent's cost, stock on the branches\"\n"
+"                    needs one on every branch."
+msgstr ""
+"Esta opción no coincide con los almacenes de las sucursales: «Stock en la "
+"matriz» necesita que ninguna sucursal tenga almacén, y «Costo de la matriz, "
+"stock en las sucursales» necesita uno en cada sucursal."
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,help:stock_account_multicompany_ux.field_product_product__is_cost_shared_from_parent
+#: model:ir.model.fields,help:stock_account_multicompany_ux.field_product_template__is_cost_shared_from_parent
+msgid ""
+"True cuando la compañía activa es una branch y la categoría del producto "
+"está compartida a branches: el costo debe leerse de la compañía raíz del "
+"grupo, no de la branch."
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,help:stock_account_multicompany_ux.field_product_category__company_has_branches
+msgid ""
+"True when the active company has branches (child companies). "
+"shared_to_branches solo tiene sentido cuando la compañía realmente tiene "
+"branches, por eso el campo se oculta en compañías standalone."
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,help:stock_account_multicompany_ux.field_product_category__is_branch_company
+msgid "True when the active company is a branch (has a parent company)."
+msgstr ""
+"Verdadero cuando la compañía activa es una sucursal y la compañía raíz "
+"comparte la valoración de esta categoría: la sucursal no la puede cambiar."
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,help:stock_account_multicompany_ux.field_product_category__is_valuation_shared_from_parent
+msgid ""
+"True when the active company is a branch and the root company shares this "
+"category's valuation: the branch cannot change it."
+msgstr ""
+"Verdadero cuando la compañía activa es una sucursal y la compañía raíz "
+"comparte la valoración de esta categoría: la sucursal no la puede cambiar."
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,help:stock_account_multicompany_ux.field_product_category__can_share_parent_cost
+msgid ""
+"True when the active company is a parent with branches and every branch has "
+"an active warehouse."
+msgstr ""
+"Verdadero cuando la compañía activa es una matriz con sucursales y cada "
+"sucursal tiene un almacén activo."
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model.fields,help:stock_account_multicompany_ux.field_product_category__can_share_parent_stock
+msgid ""
+"True when the active company is a parent with branches and no branch has an "
+"active warehouse: its stock lives on the parent and the branches only "
+"invoice."
+msgstr ""
+"Verdadero cuando la compañía activa es una matriz con sucursales y ninguna "
+"sucursal tiene un almacén activo: su stock está en la matriz y las sucursales"
+" solo facturan."
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model,name:stock_account_multicompany_ux.model_res_users
+msgid "User"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
+#: model:ir.model,name:stock_account_multicompany_ux.model_stock_warehouse
+msgid "Warehouse"
+msgstr "Almacén"
