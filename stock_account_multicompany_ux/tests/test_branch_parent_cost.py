@@ -38,27 +38,34 @@ class TestBranchParentCost(TransactionCase):
         )
 
     def _receive(self, company, warehouse, quantity, unit_cost):
-        move = (
+        return self._receive_many(company, warehouse, [(self.product, quantity, unit_cost)])
+
+    def _receive_many(self, company, warehouse, lines):
+        """Receive [(product, quantity, unit cost)] in one batch, as a receipt does."""
+        moves = (
             self.env["stock.move"]
             .with_company(company)
             .create(
-                {
-                    "product_id": self.product.id,
-                    "location_id": self.supplier_location.id,
-                    "location_dest_id": warehouse.lot_stock_id.id,
-                    "product_uom": self.product.uom_id.id,
-                    "product_uom_qty": quantity,
-                    "picking_type_id": warehouse.in_type_id.id,
-                    "price_unit": unit_cost,
-                    "value_manual": unit_cost * quantity,
-                }
+                [
+                    {
+                        "product_id": product.id,
+                        "location_id": self.supplier_location.id,
+                        "location_dest_id": warehouse.lot_stock_id.id,
+                        "product_uom": product.uom_id.id,
+                        "product_uom_qty": quantity,
+                        "picking_type_id": warehouse.in_type_id.id,
+                        "price_unit": unit_cost,
+                        "value_manual": unit_cost * quantity,
+                    }
+                    for product, quantity, unit_cost in lines
+                ]
             )
         )
-        move._action_confirm()
-        move._action_assign()
-        move.picked = True
-        move._action_done()
-        return move
+        moves._action_confirm()
+        moves._action_assign()
+        moves.picked = True
+        moves._action_done()
+        return moves
 
     def _costs(self):
         return (
@@ -129,6 +136,24 @@ class TestBranchParentCost(TransactionCase):
         # (20 units at 10 + 20 at 20) / 40. Counting only the parent's units it would be 16.67.
         self._receive(self.parent, self.parent_warehouse, 20, 20.0)
         self.assertEqual(self._costs(), (15.0, 15.0))
+
+    def test_average_of_several_products_in_one_receipt(self):
+        """Each product of a receipt keeps its own average over the group's units."""
+        other = (
+            self.env["product.product"]
+            .with_company(self.parent)
+            .create({"name": "Other PC132117", "is_storable": True, "categ_id": self.categ.id})
+        )
+        self._receive_many(self.parent, self.parent_warehouse, [(self.product, 10, 10.0), (other, 10, 30.0)])
+        self._receive_many(self.branch, self.branch_warehouse, [(self.product, 10, 50.0), (other, 30, 50.0)])
+        self._receive_many(self.parent, self.parent_warehouse, [(self.product, 20, 20.0), (other, 10, 10.0)])
+
+        # (20 units at 10 + 20 at 20) / 40 and (40 units at 30 + 10 at 10) / 50.
+        self.assertEqual(self._costs(), (15.0, 15.0))
+        self.assertEqual(
+            (other.with_company(self.parent).standard_price, other.with_company(self.branch).standard_price),
+            (26.0, 26.0),
+        )
 
     def test_parent_accounting_value_leaves_out_the_branches(self):
         """Each branch books its own stock: the parent does not add it to its value."""

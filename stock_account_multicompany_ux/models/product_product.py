@@ -206,41 +206,71 @@ class ProductProduct(models.Model):
         root = self.env.company
         group = self.env["res.company"].sudo().search([("id", "child_of", root.id)])
         last_values = self._get_last_product_value(at_date)
+        domain = Domain(
+            [
+                ("product_id", "in", self.ids),
+                ("company_id", "in", group.ids),
+                "|",
+                ("is_in", "=", True),
+                ("is_out", "=", True),
+            ]
+        )
+        if at_date:
+            domain &= Domain([("date", "<=", at_date)])
+        oldest = min((pv.date for pv in last_values.values()), default=False)
+        if oldest and len(last_values) == len(self):
+            domain &= Domain([("date", ">", oldest)])
+        # Quantities at the oldest manual cost: moves until each product's own one only add quantity.
+        manual_products = self.browse([product.id for product in last_values])
+        group_qty = {
+            p.id: p.qty_available for p in manual_products.with_context(to_date=oldest, allowed_company_ids=group.ids)
+        }
+        root_qty = {
+            p.id: p.qty_available for p in manual_products.with_context(to_date=oldest, allowed_company_ids=root.ids)
+        }
+        state = {}
+        for product in self:
+            manual = last_values.get(product)
+            state[product.id] = {
+                "average": manual.value if manual else None,
+                "from_date": manual.date if manual else False,
+                "quantity": group_qty.get(product.id, 0.0),
+                "root_quantity": root_qty.get(product.id, 0.0),
+            }
+        moves = (
+            self.env["stock.move"]
+            .sudo()
+            .search_fetch(
+                domain, ["product_id", "company_id", "date", "is_in", "is_out", "value"], order="product_id, date, id"
+            )
+        )
+        for move in moves:
+            product_state = state[move.product_id.id]
+            from_date = product_state["from_date"]
+            if from_date and move.date <= oldest:
+                continue
+            move_qty = move._get_valued_qty()
+            own = move.company_id == root
+            if move.is_in:
+                average = product_state["average"]
+                if own and not (from_date and move.date <= from_date):
+                    if average is not None and product_state["quantity"] > 0:
+                        average = (average * product_state["quantity"] + move.value) / (
+                            product_state["quantity"] + move_qty
+                        )
+                    elif move_qty:
+                        average = move.value / move_qty
+                    product_state["average"] = average
+                if own:
+                    product_state["root_quantity"] += move_qty
+                product_state["quantity"] += move_qty
+            if move.is_out:
+                product_state["quantity"] -= move_qty
+                if own:
+                    product_state["root_quantity"] -= move_qty
         prices, values = {}, {}
         for product in self:
-            domain = Domain(
-                [
-                    ("product_id", "=", product.id),
-                    ("company_id", "in", group.ids),
-                    "|",
-                    ("is_in", "=", True),
-                    ("is_out", "=", True),
-                ]
-            )
-            if at_date:
-                domain &= Domain([("date", "<=", at_date)])
-            average = None
-            quantity = root_quantity = 0.0
-            if manual := last_values.get(product):
-                domain &= Domain([("date", ">", manual.date)])
-                average = manual.value
-                quantity = product.with_context(to_date=manual.date, allowed_company_ids=group.ids).qty_available
-                root_quantity = product.with_context(to_date=manual.date, allowed_company_ids=root.ids).qty_available
-            for move in self.env["stock.move"].sudo().search(domain, order="date, id"):
-                move_qty = move._get_valued_qty()
-                own = move.company_id == root
-                if move.is_in:
-                    if own:
-                        if average is not None and quantity > 0:
-                            average = (average * quantity + move.value) / (quantity + move_qty)
-                        elif move_qty:
-                            average = move.value / move_qty
-                        root_quantity += move_qty
-                    quantity += move_qty
-                if move.is_out:
-                    quantity -= move_qty
-                    if own:
-                        root_quantity -= move_qty
+            average = state[product.id]["average"]
             prices[product.id] = product.standard_price if average is None else average
-            values[product.id] = prices[product.id] * root_quantity
+            values[product.id] = prices[product.id] * state[product.id]["root_quantity"]
         return prices, values
