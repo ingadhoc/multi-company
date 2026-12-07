@@ -193,7 +193,7 @@ class ProductProduct(models.Model):
         group_prices, group_values = group_products._run_group_average_batch(at_date=at_date)
         return {**prices, **group_prices}, {**values, **group_values}
 
-    def _run_group_average_batch(self, at_date=None):
+    def _run_group_average_batch(self, at_date=None, in_currency=False):
         """Average cost of the root company, counting the stock of its branches.
 
         Only the root's receipts set the cost. The branches' moves add or take
@@ -201,8 +201,13 @@ class ProductProduct(models.Model):
         but the units it holds weigh on the next average. Moves between the root and
         a branch take out on one side what they bring in on the other.
 
+        With ``in_currency``, the same average in the secondary currency of
+        stock_currency_valuation, out of the moves' and the manual costs' value in currency.
+
         :return: ({product_id: average cost}, {product_id: value of the root's own stock})
         """
+        value_field = "value_in_currency" if in_currency else "value"
+        price_field = "standard_price_in_currency" if in_currency else "standard_price"
         root = self.env.company
         group = self.env["res.company"].sudo().search([("id", "child_of", root.id)])
         last_values = self._get_last_product_value(at_date)
@@ -232,7 +237,7 @@ class ProductProduct(models.Model):
         for product in self:
             manual = last_values.get(product)
             state[product.id] = {
-                "average": manual.value if manual else None,
+                "average": manual[value_field] if manual else None,
                 "from_date": manual.date if manual else False,
                 "quantity": group_qty.get(product.id, 0.0),
                 "root_quantity": root_qty.get(product.id, 0.0),
@@ -241,7 +246,9 @@ class ProductProduct(models.Model):
             self.env["stock.move"]
             .sudo()
             .search_fetch(
-                domain, ["product_id", "company_id", "date", "is_in", "is_out", "value"], order="product_id, date, id"
+                domain,
+                ["product_id", "company_id", "date", "is_in", "is_out", value_field],
+                order="product_id, date, id",
             )
         )
         for move in moves:
@@ -255,11 +262,11 @@ class ProductProduct(models.Model):
                 average = product_state["average"]
                 if own and not (from_date and move.date <= from_date):
                     if average is not None and product_state["quantity"] > 0:
-                        average = (average * product_state["quantity"] + move.value) / (
+                        average = (average * product_state["quantity"] + move[value_field]) / (
                             product_state["quantity"] + move_qty
                         )
                     elif move_qty:
-                        average = move.value / move_qty
+                        average = move[value_field] / move_qty
                     product_state["average"] = average
                 if own:
                     product_state["root_quantity"] += move_qty
@@ -271,6 +278,6 @@ class ProductProduct(models.Model):
         prices, values = {}, {}
         for product in self:
             average = state[product.id]["average"]
-            prices[product.id] = product.standard_price if average is None else average
+            prices[product.id] = product[price_field] if average is None else average
             values[product.id] = prices[product.id] * state[product.id]["root_quantity"]
         return prices, values
