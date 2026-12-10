@@ -7,7 +7,9 @@ class TestAccountMulticompanyUxUnitTest(TransactionCase):
     def setUp(self):
         super().setUp()
         self.today = fields.Date.today()
-        self.first_company = self.env["res.company"].search([], limit=1)
+        # not the first company by _order: a database can hold companies with no chart of
+        # accounts, and this test needs journals and tax groups
+        self.first_company = self.env.company
         self.second_company = self.env["res.company"].search([("id", "!=", self.first_company.id)], limit=1)
         if not self.second_company:
             self.second_company = self.env["res.company"].create({"name": "Test Company 2"})
