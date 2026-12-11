@@ -3,10 +3,8 @@ from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
 
 
-@tagged("post_install", "-at_install")
-class TestBranchParentCost(TransactionCase):
-    """'Parent's cost, stock on the branches': every branch has its own stock,
-    valued at standard cost with the cost the parent sets, and its own valuation."""
+class TestBranchParentCostCommon(TransactionCase):
+    """A parent and a branch, each with a warehouse, and a category with the parent's cost."""
 
     @classmethod
     def setUpClass(cls):
@@ -72,6 +70,12 @@ class TestBranchParentCost(TransactionCase):
             self.product.with_company(self.parent).standard_price,
             self.product.with_company(self.branch).standard_price,
         )
+
+
+@tagged("post_install", "-at_install")
+class TestBranchParentCost(TestBranchParentCostCommon):
+    """'Parent's cost, stock on the branches': every branch has its own stock,
+    valued at standard cost with the cost the parent sets, and its own valuation."""
 
     def test_branch_costing_is_standard_with_its_own_valuation(self):
         branch_categ = self.categ.with_company(self.branch)

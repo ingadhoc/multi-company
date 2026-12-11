@@ -184,8 +184,12 @@ class ProductCategory(models.Model):
         if root_company.parent_id:
             return
 
-        # Obtener las branches accesibles (excluye a la propia compañía raíz)
-        branches = root_company._accessible_branches() - root_company
+        # Every branch of the group, not only the ones selected in the company switcher
+        # (_accessible_branches): a branch left out would keep its own configuration while
+        # _sync_shared_cost_to_branches copies the root's cost to all of them.
+        branches = (
+            self.env["res.company"].sudo().search([("id", "child_of", root_company.id), ("id", "!=", root_company.id)])
+        )
         if not branches:
             return
 
@@ -212,7 +216,7 @@ class ProductCategory(models.Model):
                     values["valuation_currency_id"] = root_categ.valuation_currency_id.id
 
             for branch in branches:
-                categ.with_company(branch).with_context(shared_valuation_sync=True).write(values)
+                categ.sudo().with_company(branch).with_context(shared_valuation_sync=True).write(values)
 
             if shared == "parent_cost":
                 self.env["product.product"].with_context(active_test=False).search(
