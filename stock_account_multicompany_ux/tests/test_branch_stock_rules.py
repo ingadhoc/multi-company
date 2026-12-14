@@ -51,3 +51,25 @@ class TestBranchStockRules(TransactionCase):
     def test_without_group_sees_only_active_companies(self):
         self.user.group_ids -= self.env.ref("stock_account_multicompany_ux.group_stock_all_branches")
         self.assertFalse(self._visible_locations(self.branch_a | self.branch_b))
+
+    def test_all_branches_reads_quants_of_other_companies(self):
+        category = self.env["product.category"].create({"name": "Category 76435"})
+        category.with_company(self.root_a).property_cost_method = "average"
+        product = self.env["product.product"].create(
+            {"name": "Product 76435", "is_storable": True, "categ_id": category.id}
+        )
+        self.env["stock.quant"].with_company(self.root_a)._update_available_quantity(product, self.location_a, 5)
+        self.user.group_ids |= self.env.ref("stock.group_stock_manager")
+        quant = (
+            self.env["stock.quant"]
+            .with_user(self.user)
+            .with_context(allowed_company_ids=self.branch_a.ids)
+            .search([("product_id", "=", product.id)])
+        )
+        self.assertEqual(quant.location_id, self.location_a)
+        # The stock list reads these fields: they switch to the root, which the user cannot access.
+        root_quant = quant.with_user(self.env.user).with_company(self.root_a)
+        self.assertEqual(
+            quant.read(["cost_method", "value"])[0],
+            {"id": quant.id, "cost_method": "average", "value": root_quant.value},
+        )

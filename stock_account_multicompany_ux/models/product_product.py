@@ -183,13 +183,17 @@ class ProductProduct(models.Model):
             extra_quantity = {p: q for p, q in extra_quantity.items() if p not in group_products}
         return super()._update_standard_price(extra_value=extra_value, extra_quantity=extra_quantity)
 
-    def _run_average_batch(self, at_date=None, lot=None, force_recompute=False):
+    def _run_avco(self, at_date=None, lot=None, force_recompute=None, correction=False):
         group_products = self._get_group_average_products()
-        if lot or not group_products or (not at_date and not force_recompute):
-            return super()._run_average_batch(at_date=at_date, lot=lot, force_recompute=force_recompute)
-        prices, values = super(ProductProduct, self - group_products)._run_average_batch(
-            at_date=at_date, lot=lot, force_recompute=force_recompute
+        if lot or not group_products or (not at_date and not force_recompute and not correction):
+            return super()._run_avco(at_date=at_date, lot=lot, force_recompute=force_recompute, correction=correction)
+        prices, values = super(ProductProduct, self - group_products)._run_avco(
+            at_date=at_date, lot=lot, force_recompute=force_recompute, correction=correction
         )
+        if correction:
+            # The native replay rewrites the root's moves with the root's own average,
+            # which leaves the branches' units out: their values stay as they were.
+            return prices, values
         group_prices, group_values = group_products._run_group_average_batch(at_date=at_date)
         return {**prices, **group_prices}, {**values, **group_values}
 

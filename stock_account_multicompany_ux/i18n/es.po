@@ -6,8 +6,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Odoo Server 19.0+e\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-08-03 18:42+0000\n"
-"PO-Revision-Date: 2026-08-03 18:42+0000\n"
+"POT-Creation-Date: 2026-12-14 15:32+0000\n"
+"PO-Revision-Date: 2026-12-14 15:32+0000\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
 "Language: es\n"
@@ -79,9 +79,154 @@ msgstr ""
 " la valoración no se puede compartir de esta forma."
 
 #. module: stock_account_multicompany_ux
+#: model:ir.module.module,description:base.module_stock_account_multicompany_ux
+msgid ""
+".. |company| replace:: ADHOC SA\n"
+"\n"
+".. |company_logo| image:: https://raw.githubusercontent.com/ingadhoc/maintainer-tools/master/resources/adhoc-logo.png\n"
+"   :alt: ADHOC SA\n"
+"   :target: https://www.adhoc.com.ar\n"
+"\n"
+".. |icon| image:: https://raw.githubusercontent.com/ingadhoc/maintainer-tools/master/resources/adhoc-icon.png\n"
+"\n"
+".. image:: https://img.shields.io/badge/license-AGPL--3-blue.png\n"
+"   :target: https://www.gnu.org/licenses/agpl\n"
+"   :alt: License: AGPL-3\n"
+"\n"
+"====================================\n"
+"Stock Account Multicompany Usability\n"
+"====================================\n"
+"\n"
+"Extends the stock integration for multi-company setups where a parent company has\n"
+"one or more branch companies. Two independent features: **Shared Stock Valuation\n"
+"to Branches**, where branches calculate COGS using the parent company's inventory\n"
+"cost instead of their own to keep a single unified cost across the group; and\n"
+"**Branch Stock**, which lets a user see where the group's stock is, without\n"
+"changing the quantity on hand of their own company.\n"
+"\n"
+"Features\n"
+"--------\n"
+"\n"
+"- **Shared Stock Valuation to Branches** (``product.category``): company-dependent\n"
+"  selection, edited on the parent company and synced to its branches, with three\n"
+"  options:\n"
+"\n"
+"  - **Not shared**: the parent and each branch value their stock on their own.\n"
+"  - **Stock on the parent**: for a parent company that keeps the stock and the\n"
+"    purchases while its branches only invoice (for example, a branch to invoice in\n"
+"    B). The parent's costing method, valuation and accounts are propagated to the\n"
+"    branches, and their invoices take the cost of goods sold at the parent's cost.\n"
+"    It can only be chosen while no branch has an active warehouse, and a branch\n"
+"    cannot create or unarchive a warehouse while its parent uses it.\n"
+"  - **Parent's cost, stock on the branches**: every branch keeps stock in its own\n"
+"    warehouses, valued at standard cost whatever the parent uses, with its own\n"
+"    inventory valuation (periodic or perpetual). Each branch takes the parent's cost (copied, with its cost history, on\n"
+"    every change on the parent), so the branches' purchases do not change it.\n"
+"    With an average cost on the parent, the average counts the quantities in the\n"
+"    branches' warehouses too: only the parent's receipts set the cost, and the\n"
+"    branches' moves add or take units at the current cost. It can only be chosen\n"
+"    while every branch has an active warehouse; archiving the last warehouse of a\n"
+"    branch shows a warning.\n"
+"\n"
+"- **Locked on branches**: while a category is shared, a branch cannot change what\n"
+"  the parent sets (the costing method; with \"Stock on the parent\", also the\n"
+"  valuation, the accounts and the stock journal), nor the cost of its products. To configure\n"
+"  a branch on its own, set the field to \"Not shared\" on the parent company.\n"
+"\n"
+"- **Branch-aware COGS price** (``stock.move``): ``_get_cogs_price_unit()``\n"
+"  returns, when a branch generates COGS entries for a category with shared\n"
+"  valuation, the cost of the parent company.\n"
+"  Supports standard, average, and FIFO cost methods. For FIFO it looks up\n"
+"  equivalent parent-company stock moves and weights their value by quantity;\n"
+"  when none exist it falls back to the parent's standard price.\n"
+"\n"
+"- **Branch-aware COGS value** (``account.move.line``): overrides\n"
+"  ``_get_cogs_value()`` to apply the same parent-cost logic even when there are\n"
+"  no associated stock moves (e.g. service products billed from a branch, or\n"
+"  credit notes). With no stock moves, standard/average take the parent's\n"
+"  standard price and FIFO is valued with ``product._get_fifo_value()`` in the\n"
+"  parent company, same as standard Odoo. Also respects reversed-entry lines to\n"
+"  avoid re-computing already-posted COGS. When the value of a stock move changes\n"
+"  later, the posted COGS of a shared category is not recomputed with the branch\n"
+"  cost (``_set_cogs()``).\n"
+"\n"
+"- **Inventory difference lines** (``account.move``): overrides\n"
+"  ``_get_cogs_lines_vals()`` to post the price\n"
+"  difference between the branch cost and the parent cost to the appropriate\n"
+"  inventory difference account when real-time valuation is active.\n"
+"\n"
+"- **Accounting value per company** (``res.company.get_inventory_accounting_value``): the\n"
+"  parent adds the branches' valuation entries only for \"Stock on the parent\"\n"
+"  categories, and a branch leaves those out. With the other options each company\n"
+"  books its own stock.\n"
+"\n"
+"- **Branch Stock** (``stock.location``, ``stock.quant`` access restrictions): new privilege\n"
+"  that lets a user read the locations and quants of the whole parent/branches scheme,\n"
+"  so the stock detail breakdowns list every warehouse of the group even for companies\n"
+"  the user cannot access. The **quantity on hand stays unchanged** — it keeps showing\n"
+"  only the user's own companies, because it is scoped by the active companies and not\n"
+"  by the access restrictions. The intent is that a salesperson sells from their own branch\n"
+"  first and only checks the rest of the group when their own stock is not enough.\n"
+"\n"
+"  Only **read** access is widened. Odoo's company restrictions on those two models keep\n"
+"  governing write, create and unlink with their original strict domain, so the user\n"
+"  cannot touch the other companies' records. Their read operation is turned off so\n"
+"  that the restrictions above are the ones that apply, and ``uninstall_hook`` restores it.\n"
+"\n"
+"Installation\n"
+"============\n"
+"\n"
+"To install this module, you need to:\n"
+"\n"
+"#. Install ``account_multicompany_ux`` and ``stock_account`` (declared as\n"
+"   dependencies; they are installed automatically).\n"
+"#. Install this module.\n"
+"\n"
+".. note::\n"
+"   The stock detail breakdowns themselves come from ``product_stock_by_location``\n"
+"   (product list and kanban) and ``sale_stock_ux`` (sale order line). They are not\n"
+"   dependencies: without them the privilege simply has nothing to widen.\n"
+"\n"
+"Configuration\n"
+"=============\n"
+"\n"
+"#. On the **parent** company, open **Inventory → Configuration → Product\n"
+"   Categories** and edit the category you want to share.\n"
+"#. In the *Accounting* tab, enable **Shared Stock Valuation to\n"
+"   Branches**.\n"
+"#. Save. The module will immediately propagate the costing method and valuation\n"
+"   type to all branches that the current user can access.\n"
+"\n"
+".. note::\n"
+"   The **Shared Stock Valuation to Branches** field is only visible when\n"
+"   multi-company mode is active and the current company is *not* a branch\n"
+"   (i.e. it has no parent company).\n"
+"\n"
+"To grant the **Branch Stock** privilege:\n"
+"\n"
+"#. Open **Settings → Users & Companies → Users** and edit the user.\n"
+"#. In the *Access Rights* tab, under **Supply Chain**, set **Branch Stock** to\n"
+"   *All Branches*. The default, *Own company only*, keeps Odoo's native\n"
+"   behaviour.\n"
+"\n"
+"Bug Tracker\n"
+"===========\n"
+"\n"
+"Bugs are tracked on `GitHub Issues <https://github.com/ingadhoc/multi-company/issues>`_.\n"
+"\n"
+"Credits\n"
+"=======\n"
+"\n"
+"Authors\n"
+"~~~~~~~\n"
+"\n"
+"* |company|\n"
+msgstr ""
+
+#. module: stock_account_multicompany_ux
 #: model:res.groups,name:stock_account_multicompany_ux.group_stock_all_branches
 msgid "All Branches"
-msgstr ""
+msgstr "Todas las sucursales"
 
 #. module: stock_account_multicompany_ux
 #: model:res.groups,comment:stock_account_multicompany_ux.group_stock_all_branches
@@ -92,11 +237,16 @@ msgid ""
 "every warehouse of the group. Read only: the user still cannot write on the "
 "other companies' records."
 msgstr ""
+"Permite que el usuario vea el detalle de stock de todo el esquema de matriz y "
+"sucursales, incluso de las compañías a las que no tiene acceso. La cantidad a "
+"la mano sigue mostrando las compañías propias del usuario; es el detalle por "
+"ubicación el que lista todos los almacenes del grupo. Solo lectura: el usuario "
+"sigue sin poder modificar los registros de las otras compañías."
 
 #. module: stock_account_multicompany_ux
 #: model:res.groups.privilege,name:stock_account_multicompany_ux.res_groups_privilege_branch_stock
 msgid "Branch Stock"
-msgstr ""
+msgstr "Stock de sucursales"
 
 #. module: stock_account_multicompany_ux
 #. odoo-python
@@ -116,8 +266,8 @@ msgstr "Puede compartir el stock de la matriz"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model,name:stock_account_multicompany_ux.model_res_company
-msgid "Companies"
-msgstr ""
+msgid "Company"
+msgstr "Empresa"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__company_has_branches
@@ -128,13 +278,13 @@ msgstr ""
 #: model_terms:ir.ui.view,arch_db:stock_account_multicompany_ux.product_template_form_view_shared_cost
 #: model_terms:ir.ui.view,arch_db:stock_account_multicompany_ux.product_variant_easy_edit_view_shared_cost
 msgid "Cost"
-msgstr ""
+msgstr "Costo"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_product__parent_standard_price
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_template__parent_standard_price
 msgid "Cost (Parent Company)"
-msgstr ""
+msgstr "Costo (compañía matriz)"
 
 #. module: stock_account_multicompany_ux
 #. odoo-python
@@ -152,6 +302,16 @@ msgid ""
 msgstr ""
 
 #. module: stock_account_multicompany_ux
+#: model:res.groups.privilege,description:stock_account_multicompany_ux.res_groups_privilege_branch_stock
+msgid ""
+"Determines whose stock the user sees in the stock detail breakdowns: only "
+"their own company, or the whole parent/branches scheme."
+msgstr ""
+"Determina de quién es el stock que el usuario ve en los detalles de stock: "
+"solo el de su propia compañía o el de todo el esquema de matriz y "
+"sucursales."
+
+#. module: stock_account_multicompany_ux
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_account_move__display_name
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_account_move_line__display_name
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__display_name
@@ -162,7 +322,7 @@ msgstr ""
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_stock_move__display_name
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_stock_warehouse__display_name
 msgid "Display Name"
-msgstr ""
+msgstr "Nombre en pantalla"
 
 #. module: stock_account_multicompany_ux
 #: model_terms:ir.ui.view,arch_db:stock_account_multicompany_ux.product_category_form_view_stock_valuation_shared
@@ -209,12 +369,12 @@ msgstr "Valoración compartida por la matriz"
 #. module: stock_account_multicompany_ux
 #: model:ir.model,name:stock_account_multicompany_ux.model_account_move
 msgid "Journal Entry"
-msgstr ""
+msgstr "Asiento contable"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model,name:stock_account_multicompany_ux.model_account_move_line
 msgid "Journal Item"
-msgstr ""
+msgstr "Apunte contable"
 
 #. module: stock_account_multicompany_ux
 #: model_terms:ir.ui.view,arch_db:stock_account_multicompany_ux.product_category_form_view_stock_valuation_shared
@@ -254,6 +414,11 @@ msgstr ""
 "Este campo depende de la compañía: se edita en la compañía raíz del grupo y se copia a sus sucursales, así cada grupo de compañías decide qué categorías comparte."
 
 #. module: stock_account_multicompany_ux
+#: model:res.groups.privilege,placeholder:stock_account_multicompany_ux.res_groups_privilege_branch_stock
+msgid "Own company only"
+msgstr "Solo la propia compañía"
+
+#. module: stock_account_multicompany_ux
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__parent_shared_valuation
 msgid "Parent Shared Valuation"
 msgstr "Valoración compartida por la matriz"
@@ -267,17 +432,17 @@ msgstr "Costo de la matriz, stock en las sucursales"
 #. module: stock_account_multicompany_ux
 #: model:ir.model,name:stock_account_multicompany_ux.model_product_template
 msgid "Product"
-msgstr ""
+msgstr "Producto"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model,name:stock_account_multicompany_ux.model_product_category
 msgid "Product Category"
-msgstr ""
+msgstr "Categoría del producto"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model,name:stock_account_multicompany_ux.model_product_product
 msgid "Product Variant"
-msgstr ""
+msgstr "Variante del producto"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model.fields,field_description:stock_account_multicompany_ux.field_product_category__shared_to_branches
@@ -294,9 +459,14 @@ msgstr ""
 "desde una sucursal."
 
 #. module: stock_account_multicompany_ux
+#: model:ir.module.module,shortdesc:base.module_stock_account_multicompany_ux
+msgid "Stock Account Multicompany Usability"
+msgstr "Mejoras de valoración de stock multicompañía"
+
+#. module: stock_account_multicompany_ux
 #: model:ir.model,name:stock_account_multicompany_ux.model_stock_move
 msgid "Stock Move"
-msgstr ""
+msgstr "Movimiento de stock"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model.fields.selection,name:stock_account_multicompany_ux.selection__product_category__parent_shared_valuation__parent_stock
@@ -408,7 +578,7 @@ msgstr ""
 #. module: stock_account_multicompany_ux
 #: model:ir.model,name:stock_account_multicompany_ux.model_res_users
 msgid "User"
-msgstr ""
+msgstr "Usuario"
 
 #. module: stock_account_multicompany_ux
 #: model:ir.model,name:stock_account_multicompany_ux.model_stock_warehouse
