@@ -105,6 +105,9 @@ class TestAnalyticDistributionMultiRoot(TransactionCase):
         )
 
         cls.partner = cls.env["res.partner"].create({"name": "Multi root partner - (test)"})
+        # the partner is billed from both roots, so it belongs to none: a vertical that defaults it to the
+        # active company (academic does) would make the invoice of the other root fail the company check
+        cls.partner.company_id = False
         cls.partner.with_company(cls.other_company).property_account_receivable_id = other_receivable_account
 
     def _create_invoice(self, journal, account):
