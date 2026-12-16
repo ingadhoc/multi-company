@@ -121,3 +121,8 @@ class ResCompany(models.Model):
             account_data[account] += balance
 
         return dict(account_data)
+
+    def _get_cost_group(self):
+        """The root company of ``self`` and all its branches: they share a group_cost cost."""
+        self.ensure_one()
+        return self.env["res.company"].sudo().search([("id", "child_of", self.root_id.id)])

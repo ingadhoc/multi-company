@@ -1,8 +1,64 @@
 from odoo import models
+from odoo.fields import Domain
 
 
 class StockMove(models.Model):
     _inherit = "stock.move"
+
+    def _search(self, domain, offset=0, limit=None, order=None, **kwargs):
+        """While the root computes a group_cost average, its moves are the group's.
+
+        The core's average searches ('company_id', '=', root): it becomes the group,
+        without the transfers inside it. Other searches are left as they are.
+        """
+        group_ids = self.env.context.get("group_cost_company_ids")
+        if group_ids:
+            root_id = self.env.company.id
+            widened = False
+
+            def widen(condition):
+                nonlocal widened
+                value = condition.value
+                if condition.field_expr == "company_id" and (
+                    (condition.operator == "=" and value == root_id)
+                    or (condition.operator == "in" and list(value) == [root_id])
+                ):
+                    widened = True
+                    return Domain("company_id", "in", group_ids)
+                return condition
+
+            self = self.with_context(group_cost_company_ids=None)  # noqa: PLW0642
+            new_domain = Domain(domain).map_conditions(widen)
+            if widened:
+                domain = new_domain & ~self._get_intra_group_domain(group_ids)
+        return super()._search(domain, offset=offset, limit=limit, order=order, **kwargs)
+
+    def _get_intra_group_domain(self, group_ids):
+        """Moves between companies of the group: transfers, sales and purchases between them.
+
+        A move belongs to one company and is chained to, or done with the partner of,
+        another company of the group; or it returns one of those.
+        """
+        companies = self.env["res.company"].sudo().browse(group_ids)
+        parts = []
+        for company in companies:
+            others = companies - company
+            if not others:
+                continue
+            partner_ids = others.partner_id.ids
+            parts.append(
+                Domain("company_id", "=", company.id)
+                & Domain.OR(
+                    [
+                        Domain("move_orig_ids", "any", [("company_id", "in", others.ids)]),
+                        Domain("move_dest_ids", "any", [("company_id", "in", others.ids)]),
+                        Domain("partner_id.commercial_partner_id", "in", partner_ids),
+                        Domain("picking_id.partner_id.commercial_partner_id", "in", partner_ids),
+                    ]
+                )
+            )
+        intra = Domain.OR(parts)
+        return intra | Domain("origin_returned_move_id", "any", intra)
 
     def _get_cogs_price_unit(self, quantity=0):
         """

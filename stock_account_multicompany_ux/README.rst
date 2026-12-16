@@ -35,15 +35,20 @@ Features
     branches, and their invoices take the cost of goods sold at the parent's cost.
     It can only be chosen while no branch has an active warehouse, and a branch
     cannot create or unarchive a warehouse while its parent uses it.
-  - **Parent's cost, stock on the branches**: every branch keeps stock in its own
+  - **Unified cost, stock on the branches**: every branch keeps stock in its own
     warehouses, valued at standard cost whatever the parent uses, with its own
-    inventory valuation (periodic or perpetual). Each branch takes the parent's cost (copied, with its cost history, on
-    every change on the parent), so the branches' purchases do not change it.
-    With an average cost on the parent, the average counts the quantities in the
-    branches' warehouses too: only the parent's receipts set the cost, and the
-    branches' moves add or take units at the current cost. It can only be chosen
-    while every branch has an active warehouse; archiving the last warehouse of a
-    branch shows a warning.
+    inventory valuation (periodic or perpetual). The cost is one for the whole
+    group and is computed on the parent: with an average cost, Odoo's own average
+    runs over the moves and the quantities of every company of the group, so a
+    purchase or a landed cost of any company moves it. Transfers inside the group
+    (chained moves, sales and purchases between its companies, and their returns)
+    are left out: they do not change the cost, and the units in transit still
+    count. The branches take the current cost, with no cost history of their own:
+    a valuation at a date (closing, report) on a branch takes the group's cost at
+    that date from the parent. It can only be chosen while every branch has an
+    active warehouse; archiving the last warehouse of a branch shows a warning.
+    It replaces "Parent's cost, stock on the branches" of 19.0, which the upgrade
+    turns into this option.
 
 - **Locked on branches**: while a category is shared, a branch cannot change what
   the parent sets (the costing method; with "Stock on the parent", also the

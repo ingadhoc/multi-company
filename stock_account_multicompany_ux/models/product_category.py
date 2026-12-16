@@ -4,7 +4,7 @@ from odoo.exceptions import UserError
 SHARED_VALUATION_SELECTION = [
     ("none", "Not shared"),
     ("parent_stock", "Stock on the parent"),
-    ("parent_cost", "Parent's cost, stock on the branches"),
+    ("group_cost", "Unified cost, stock on the branches"),
 ]
 
 # Category fields the root company imposes on its branches, by shared valuation.
@@ -19,7 +19,7 @@ SHARED_VALUATION_FIELDS = {
         "property_price_difference_account_id",
         "property_stock_journal",
     },
-    "parent_cost": {
+    "group_cost": {
         "shared_to_branches",
         "property_cost_method",
         # stock_currency_valuation, when it is installed
@@ -38,8 +38,9 @@ class ProductCategory(models.Model):
     - none: cada compañía valúa por su cuenta.
     - parent_stock: el stock vive en la padre y las branches solo facturan
       (caso A/B); las branches heredan la valuación y las cuentas de la padre.
-    - parent_cost: cada branch tiene su stock, valuado a costo estándar con el
-      costo que fija la padre; la valuación (periódica o perpetua) es la suya.
+    - group_cost: cada branch tiene su stock, valuado a costo estándar con el
+      costo del grupo, que se calcula en la padre con las compras de todas las
+      compañías; la valuación (periódica o perpetua) es la suya.
     """
 
     _inherit = "product.category"
@@ -68,12 +69,12 @@ class ProductCategory(models.Model):
             "in B). The branches take the costing method, valuation and accounts of the "
             "parent, cannot change them, and their invoices take the cost of goods sold "
             "at the parent's cost. Only while no branch has a warehouse.\n\n"
-            "Parent's cost, stock on the branches: every branch keeps stock in its own "
+            "Unified cost, stock on the branches: every branch keeps stock in its own "
             "warehouses, valued at standard cost whatever the parent uses, with its own "
-            "inventory valuation (periodic or perpetual). The cost is the parent's one: "
-            "the parent's purchases set it, the branches' purchases do not change it, and an average cost on the parent "
-            "counts the quantities of the branches too. Only while every branch has a "
-            "warehouse.\n\n"
+            "inventory valuation (periodic or perpetual). The cost is one for the whole "
+            "group: an average cost on the parent counts the purchases and the quantities "
+            "of every company, and transfers inside the group do not change it. Only while "
+            "every branch has a warehouse.\n\n"
             "This field is company-dependent: it is edited on the group's root "
             "company and synced down to its branches, so each company group can "
             "decide independently which categories are shared."
@@ -86,7 +87,7 @@ class ProductCategory(models.Model):
         "an active warehouse: its stock lives on the parent and the branches only invoice.",
     )
 
-    can_share_parent_cost = fields.Boolean(
+    can_share_group_cost = fields.Boolean(
         compute="_compute_can_share",
         help="True when the active company is a parent with branches and every branch " "has an active warehouse.",
     )
@@ -108,7 +109,7 @@ class ProductCategory(models.Model):
         company = self.env.company
         is_root = not company.parent_id and bool(company.child_ids)
         self.can_share_parent_stock = is_root and not company._get_branch_warehouses()
-        self.can_share_parent_cost = is_root and not company._get_branches_without_warehouse()
+        self.can_share_group_cost = is_root and not company._get_branches_without_warehouse()
 
     @api.depends_context("company")
     def _compute_is_valuation_shared_from_parent(self):
@@ -169,8 +170,8 @@ class ProductCategory(models.Model):
           diario de stock, pisados con el valor de la raíz para un mapeo contable
           único en el grupo. La cuenta de "Stock Variation" NO se propaga: es un
           related read-only de la cuenta de valoración.
-        - parent_cost: la branch queda en costo estándar, sea cual sea el método
-          de la raíz, y toma el costo de la raíz. La valuación y las cuentas
+        - group_cost: la branch queda en costo estándar, sea cual sea el método
+          de la raíz, y toma el costo del grupo. La valuación y las cuentas
           siguen siendo las de cada branch.
         - none: la branch gestiona su propia configuración.
 
@@ -206,7 +207,7 @@ class ProductCategory(models.Model):
                         "property_stock_journal": root_categ.property_stock_journal.id,
                     }
                 )
-            elif shared == "parent_cost":
+            elif shared == "group_cost":
                 values["property_cost_method"] = "standard"
                 if "valuation_currency_id" in categ._fields:
                     values["valuation_currency_id"] = root_categ.valuation_currency_id.id
@@ -214,7 +215,7 @@ class ProductCategory(models.Model):
             for branch in branches:
                 categ.with_company(branch).with_context(shared_valuation_sync=True).write(values)
 
-            if shared == "parent_cost":
+            if shared == "group_cost":
                 self.env["product.product"].with_context(active_test=False).search(
                     [("categ_id", "=", categ.id)]
                 )._sync_shared_cost_to_branches()
@@ -238,7 +239,7 @@ class ProductCategory(models.Model):
 
     @api.model
     def _check_share_to_branches(self, shared):
-        """Stock on the parent needs no branch warehouse; the parent's cost needs one on every branch."""
+        """Stock on the parent needs no branch warehouse; the unified cost needs one on every branch."""
         company = self.env.company
         if company.parent_id:
             return
@@ -255,14 +256,14 @@ class ProductCategory(models.Model):
                         branches=", ".join(sorted(set(warehouses.company_id.mapped("name")))),
                     )
                 )
-        elif shared == "parent_cost":
+        elif shared == "group_cost":
             if not company.child_ids:
                 raise UserError(self.env._("%(company)s has no branches to share its cost with.", company=company.name))
             without_warehouse = company._get_branches_without_warehouse()
             if without_warehouse:
                 raise UserError(
                     self.env._(
-                        "'Parent's cost, stock on the branches' needs a warehouse on every branch "
+                        "'Unified cost, stock on the branches' needs a warehouse on every branch "
                         "of %(root)s. These branches have none: %(branches)s.",
                         root=company.name,
                         branches=", ".join(sorted(without_warehouse.mapped("name"))),

@@ -1,6 +1,5 @@
 from odoo import api, fields, models
 from odoo.exceptions import UserError
-from odoo.fields import Domain
 from odoo.tools import float_compare
 
 # Costs a branch copies from the root. The second one comes from
@@ -106,16 +105,23 @@ class ProductProduct(models.Model):
             )
 
     # -------------------------------------------------------------------------
-    # Parent's cost, stock on the branches (parent_cost)
+    # Unified cost, stock on the branches (group_cost)
     # -------------------------------------------------------------------------
 
-    def _get_parent_cost_products(self):
-        """Products whose cost the root company sets for its branches' stock.
+    def _get_group_cost_products(self):
+        """Products whose cost is one for the whole group of the active company.
 
         Lot valuation keeps a cost per lot, so it is left out.
         """
         root = self.env.company.root_id
-        return self.filtered(lambda p: not p.lot_valuated and p.categ_id._get_shared_valuation(root) == "parent_cost")
+        return self.filtered(lambda p: not p.lot_valuated and p.categ_id._get_shared_valuation(root) == "group_cost")
+
+    def _get_group_average_products(self):
+        """group_cost products with average cost, on the root company: their average sees the group."""
+        company = self.env.company
+        if company.parent_id or not company.child_ids:
+            return self.browse()
+        return self._get_group_cost_products().filtered(lambda p: p.cost_method == "average")
 
     def _get_shared_costs(self):
         """The costs a branch copies from the root, as {field: value}."""
@@ -123,59 +129,37 @@ class ProductProduct(models.Model):
         return {fname: self[fname] for fname in SHARED_COST_FIELDS if fname in self._fields}
 
     def _sync_shared_cost_to_branches(self):
-        """Copy the root company's cost to every branch, for parent_cost products.
+        """Set the root company's current cost on every branch, for group_cost products.
 
-        The branches value them at standard cost: with the root's cost, a cost change
-        on the root revalues the branches' stock as well, in their next closing.
+        Only the current cost is written, with no product.value: in 20.0 a product.value
+        revalues the branch's moves. The branch reads its cost history from the root
+        (see _run_standard).
         """
         company = self.env.company
         if company.parent_id or not company.child_ids:
             return
-        products = self._get_parent_cost_products()
+        products = self._get_group_cost_products()
         if not products:
             return
-        branches = self.env["res.company"].sudo().search([("id", "child_of", company.id), ("id", "!=", company.id)])
-        date = self.env.context.get("valuation_date") or fields.Datetime.now()
+        branches = company._get_cost_group() - company
         for product in products:
             costs = product.sudo().with_company(company)._get_shared_costs()
             for branch in branches:
                 branch_product = product.sudo().with_company(branch)
                 if branch_product._get_shared_costs() != costs:
-                    branch_product._set_shared_cost(costs, date)
-
-    def _set_shared_cost(self, costs, date):
-        """Set the costs of this branch product, with its cost history from ``date``.
-
-        The product.value is created here, not by Odoo's revaluation, because Odoo
-        assigns it to the product's company: a product of the parent would get the
-        parent's cost history instead of the branch's one.
-        """
-        self.ensure_one()
-        branch = self.env.company
-        self.with_context(shared_valuation_sync=True, disable_auto_revaluation=True).write(costs)
-        value = {
-            "product_id": self.id,
-            "value": costs["standard_price"],
-            "company_id": branch.id,
-            "date": date,
-            "description": self.env._("Cost set by %(company)s", company=branch.root_id.name),
-        }
-        if "standard_price_in_currency" in costs and self.valuation_currency_id:
-            value["value_in_currency"] = costs["standard_price_in_currency"]
-            value["valuation_currency_id"] = self.valuation_currency_id.id
-        self.env["product.value"].sudo().create(value)
-
-    def _get_group_average_products(self):
-        """parent_cost products with average cost, valued from the root company.
-
-        Their average counts the quantities in the branches' warehouses too.
-        """
-        company = self.env.company
-        if company.parent_id or not company.child_ids:
-            return self.browse()
-        return self._get_parent_cost_products().filtered(lambda p: p.cost_method == "average")
+                    branch_product.with_context(shared_valuation_sync=True, disable_auto_revaluation=True).write(costs)
 
     def _update_standard_price(self, extra_value=None, extra_quantity=None):
+        group_products = self._get_group_cost_products()
+        if group_products and self.env.company.parent_id:
+            # A branch's receipt moves the group's cost: recompute it on the root.
+            group_products.sudo().with_company(self.env.company.root_id)._update_standard_price()
+            if extra_value is not None or extra_quantity is not None:
+                extra_value = {p: v for p, v in (extra_value or {}).items() if p not in group_products}
+                extra_quantity = {p: q for p, q in (extra_quantity or {}).items() if p not in group_products}
+            return super(ProductProduct, self - group_products)._update_standard_price(
+                extra_value=extra_value, extra_quantity=extra_quantity
+            )
         # The incremental update only knows the root's quantity: recompute them in full.
         group_products = self._get_group_average_products()
         if group_products and extra_value is not None and extra_quantity is not None:
@@ -184,97 +168,80 @@ class ProductProduct(models.Model):
         return super()._update_standard_price(extra_value=extra_value, extra_quantity=extra_quantity)
 
     def _run_avco(self, at_date=None, lot=None, force_recompute=None, correction=False):
+        """On the root, the average of group_cost products is the core's, over the group's moves.
+
+        The context makes stock.move._search and the opening quantity see every company of
+        the group, and leaves out the transfers inside it. The value returned is the root's
+        own stock at that cost.
+        """
         group_products = self._get_group_average_products()
-        if lot or not group_products or (not at_date and not force_recompute and not correction):
+        if (
+            lot
+            or not group_products
+            or self.env.context.get("group_cost_company_ids")
+            or (not at_date and not force_recompute and not correction)
+        ):
             return super()._run_avco(at_date=at_date, lot=lot, force_recompute=force_recompute, correction=correction)
-        prices, values = super(ProductProduct, self - group_products)._run_avco(
-            at_date=at_date, lot=lot, force_recompute=force_recompute, correction=correction
-        )
+        others = self - group_products
+        prices, values = {}, {}
+        if others:
+            prices, values = super(ProductProduct, others)._run_avco(
+                at_date=at_date, lot=lot, force_recompute=force_recompute, correction=correction
+            )
         if correction:
-            # The native replay rewrites the root's moves with the root's own average,
-            # which leaves the branches' units out: their values stay as they were.
+            # The core's replay would rewrite the moves with the root's own average.
             return prices, values
-        group_prices, group_values = group_products._run_group_average_batch(at_date=at_date)
+        group = self.env.company._get_cost_group()
+        group_prices, _group_values = super(
+            ProductProduct, group_products.with_context(group_cost_company_ids=group.ids)
+        )._run_avco(at_date=at_date, force_recompute=force_recompute)
+        own = group_products.with_context(to_date=at_date) if at_date else group_products
+        own_qty = {p.id: p.qty_available for p in own._with_valuation_context()}
+        group_values = {pid: price * own_qty.get(pid, 0.0) for pid, price in group_prices.items()}
         return {**prices, **group_prices}, {**values, **group_values}
 
-    def _run_group_average_batch(self, at_date=None):
-        """Average cost of the root company, counting the stock of its branches.
+    def _run_standard(self, at_date=None, lot=None, correction=False):
+        """On a branch, group_cost products take the group's cost at the date from the root.
 
-        Only the root's receipts set the cost. The branches' moves add or take
-        quantity at the current average: a branch purchase does not change the cost,
-        but the units it holds weigh on the next average. Moves between the root and
-        a branch take out on one side what they bring in on the other.
-
-        :return: ({product_id: average cost}, {product_id: value of the root's own stock})
+        No cost history is kept on the branch, and its moves are not replayed: they were
+        valued at the group's cost when they were done.
         """
-        root = self.env.company
-        group = self.env["res.company"].sudo().search([("id", "child_of", root.id)])
-        last_values = self._get_last_product_value(at_date)
-        domain = Domain(
-            [
-                ("product_id", "in", self.ids),
-                ("company_id", "in", group.ids),
-                "|",
-                ("is_in", "=", True),
-                ("is_out", "=", True),
-            ]
-        )
-        if at_date:
-            domain &= Domain([("date", "<=", at_date)])
-        oldest = min((pv.date for pv in last_values.values()), default=False)
-        if oldest and len(last_values) == len(self):
-            domain &= Domain([("date", ">", oldest)])
-        # Quantities at the oldest manual cost: moves until each product's own one only add quantity.
-        manual_products = self.browse([product.id for product in last_values])
-        group_qty = {
-            p.id: p.qty_available for p in manual_products.with_context(to_date=oldest, allowed_company_ids=group.ids)
-        }
-        root_qty = {
-            p.id: p.qty_available for p in manual_products.with_context(to_date=oldest, allowed_company_ids=root.ids)
-        }
-        state = {}
-        for product in self:
-            manual = last_values.get(product)
-            state[product.id] = {
-                "average": manual.value if manual else None,
-                "from_date": manual.date if manual else False,
-                "quantity": group_qty.get(product.id, 0.0),
-                "root_quantity": root_qty.get(product.id, 0.0),
-            }
-        moves = (
-            self.env["stock.move"]
-            .sudo()
-            .search_fetch(
-                domain, ["product_id", "company_id", "date", "is_in", "is_out", "value"], order="product_id, date, id"
-            )
-        )
-        for move in moves:
-            product_state = state[move.product_id.id]
-            from_date = product_state["from_date"]
-            if from_date and move.date <= oldest:
-                continue
-            move_qty = move._get_valued_qty()
-            own = move.company_id == root
-            if move.is_in:
-                average = product_state["average"]
-                if own and not (from_date and move.date <= from_date):
-                    if average is not None and product_state["quantity"] > 0:
-                        average = (average * product_state["quantity"] + move.value) / (
-                            product_state["quantity"] + move_qty
-                        )
-                    elif move_qty:
-                        average = move.value / move_qty
-                    product_state["average"] = average
-                if own:
-                    product_state["root_quantity"] += move_qty
-                product_state["quantity"] += move_qty
-            if move.is_out:
-                product_state["quantity"] -= move_qty
-                if own:
-                    product_state["root_quantity"] -= move_qty
+        company = self.env.company
+        group_products = self._get_group_cost_products() if company.parent_id and not lot else self.browse()
+        if not group_products or not (at_date or correction):
+            return super()._run_standard(at_date=at_date, lot=lot, correction=correction)
+        others = self - group_products
         prices, values = {}, {}
-        for product in self:
-            average = state[product.id]["average"]
-            prices[product.id] = product.standard_price if average is None else average
-            values[product.id] = prices[product.id] * state[product.id]["root_quantity"]
-        return prices, values
+        if others:
+            prices, values = super(ProductProduct, others)._run_standard(
+                at_date=at_date, lot=lot, correction=correction
+            )
+        if correction:
+            group_prices = {p.id: p.standard_price for p in group_products}
+        else:
+            group_prices = group_products.sudo().with_company(company.root_id)._get_group_cost_at(at_date)
+        group_values = {p.id: group_prices.get(p.id, p.standard_price) * p.qty_available for p in group_products}
+        return {**prices, **group_prices}, {**values, **group_values}
+
+    def _get_group_cost_at(self, at_date):
+        """The group's cost at ``at_date``, computed on the root: {product_id: cost}."""
+        prices = {}
+        for cost_method, products in self.grouped("cost_method").items():
+            if cost_method == "average":
+                prices.update(products._run_avco(at_date=at_date)[0])
+            elif cost_method == "fifo":
+                prices.update(products._run_fifo(at_date=at_date)[0])
+            else:
+                prices.update(products._run_standard(at_date=at_date)[0])
+        return prices
+
+    def _get_domain_locations(self):
+        # The group's average counts the stock of every company of the group.
+        group_ids = self.env.context.get("group_cost_company_ids")
+        ctx = self.env.context
+        if not group_ids or any(
+            ctx.get(key) for key in ("location", "search_location", "warehouse_id", "search_warehouse")
+        ):
+            return super()._get_domain_locations()
+        warehouses = self.env["stock.warehouse"].sudo().search([("company_id", "in", group_ids)])
+        return self._get_domain_locations_new(set(warehouses.view_location_id.ids))

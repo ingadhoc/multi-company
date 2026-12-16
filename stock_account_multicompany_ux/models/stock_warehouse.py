@@ -19,7 +19,7 @@ class StockWarehouse(models.Model):
 
     def action_archive(self):
         res = super().action_archive()
-        if warning := self._get_parent_cost_archive_warning():
+        if warning := self._get_group_cost_archive_warning():
             return warning
         return res
 
@@ -58,11 +58,11 @@ class StockWarehouse(models.Model):
                     )
                 )
 
-    def _get_parent_cost_archive_warning(self):
-        """Warn, without blocking, when a branch is left with no warehouse under 'parent_cost'."""
+    def _get_group_cost_archive_warning(self):
+        """Warn, without blocking, when a branch is left with no warehouse under 'group_cost'."""
         branches = self.company_id.filtered("parent_id")
         affected = branches.filtered(
-            lambda b: b in b._get_branches_without_warehouse() and self._get_shared_categories(b, "parent_cost")
+            lambda b: b in b._get_branches_without_warehouse() and self._get_shared_categories(b, "group_cost")
         )
         if not affected:
             return False
@@ -75,7 +75,7 @@ class StockWarehouse(models.Model):
                 "title": self.env._("Branch without warehouse"),
                 "message": self.env._(
                     "%(branches)s no longer have an active warehouse, but their parent company values "
-                    "some product categories with 'Parent's cost, stock on the branches'. That option "
+                    "some product categories with 'Unified cost, stock on the branches'. That option "
                     "needs a warehouse on every branch: the stock and the cost of these branches will "
                     "not work as expected until they have one again, or the categories use another option.",
                     branches=", ".join(affected.mapped("name")),
