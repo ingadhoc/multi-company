@@ -3,7 +3,7 @@
     <record id="product_category_form_view_stock_valuation_shared" model="ir.ui.view">
         <field name="name">product.category.form.stock.valuation.shared.branches</field>
         <field name="model">product.category</field>
-        <field name="inherit_id" ref="stock_account.view_category_property_form_stock"/>
+        <field name="inherit_id" ref="account.view_category_property_form"/>
         <field name="arch" type="xml">
             <field name="property_cost_method" position="attributes">
                 <attribute name="readonly">is_valuation_shared_from_parent</attribute>
@@ -33,7 +33,7 @@
                 <field name="is_branch_company" invisible="True"/>
                 <field name="company_has_branches" invisible="True"/>
                 <field name="can_share_parent_stock" invisible="True"/>
-                <field name="can_share_parent_cost" invisible="True"/>
+                <field name="can_share_group_cost" invisible="True"/>
                 <div
                     class="alert alert-info"
                     role="alert"
@@ -48,21 +48,21 @@
                     class="alert alert-info"
                     role="alert"
                     colspan="2"
-                    invisible="shared_to_branches != 'parent_cost' or is_branch_company"
+                    invisible="shared_to_branches != 'group_cost' or is_branch_company"
                 >
-                    Every branch keeps stock in its own warehouses, always valued at the parent
-                    company's cost. The branches' purchases and stock moves do not change the cost,
-                    and an average cost here counts the branches' quantities too.
+                    Every branch keeps stock in its own warehouses, valued at one cost for the
+                    whole group. An average cost here counts the purchases and the quantities of
+                    every company, and transfers inside the group do not change it.
                     Only while every branch has a warehouse.
                 </div>
                 <div
                     class="alert alert-warning"
                     role="alert"
                     colspan="2"
-                    invisible="is_branch_company or (shared_to_branches != 'parent_stock' or can_share_parent_stock) and (shared_to_branches != 'parent_cost' or can_share_parent_cost)"
+                    invisible="is_branch_company or (shared_to_branches != 'parent_stock' or can_share_parent_stock) and (shared_to_branches != 'group_cost' or can_share_group_cost)"
                 >
                     This option does not fit the warehouses of the branches: "Stock on the parent"
-                    needs no warehouse on any branch, and "Parent's cost, stock on the branches"
+                    needs no warehouse on any branch, and "Unified cost, stock on the branches"
                     needs one on every branch.
                 </div>
             </xpath>

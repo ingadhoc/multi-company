@@ -171,7 +171,7 @@ class TestBranchSharedCogs(TransactionCase):
         self.assertEqual(self.categ.with_company(self.parent_company).shared_to_branches, "parent_stock")
         self.assertEqual(self.product.with_company(self.parent_company).cost_method, "fifo")
         self.assertEqual(self.product.with_company(self.branch_company).valuation, "real_time")
-        self.assertFalse(line._get_stock_moves().filtered(lambda m: m.state == "done"))
+        self.assertFalse(line.cogs_move_ids.filtered(lambda m: m.state == "done"))
 
     def test_cogs_value_uses_parent_fifo_stack(self):
         """Sin stock moves y con FIFO, el COGS se valúa contra el FIFO del padre.
@@ -207,12 +207,23 @@ class TestBranchSharedCogs(TransactionCase):
         no product is valued there and the accounts come from the categories."""
         invoice = self._create_branch_invoice()
         invoice.action_post()
-        report = self.env["stock_account.stock.valuation.report"]
+        report = self.env["account.stock.valuation.report"]
 
-        self.assertFalse(self.branch_company.stock_accounting_value().get(self.account_stock_valuation))
-        self.assertEqual(self.parent_company.stock_accounting_value()[self.account_stock_valuation], -300.0)
+        self.assertFalse(self.branch_company.get_inventory_accounting_value().get(self.account_stock_valuation))
+        self.assertEqual(self.parent_company.get_inventory_accounting_value()[self.account_stock_valuation], -300.0)
         branch_data = report.with_company(self.branch_company)._get_report_data()
         self.assertFalse(branch_data["initial_balance"]["value"])
+
+    def test_set_cogs_keeps_parent_cost(self):
+        """Recomputing the posted COGS keeps the parent cost of a shared category."""
+        invoice = self._create_branch_invoice()
+        invoice.action_post()
+        cogs_lines = invoice.line_ids.filtered(lambda line: line.display_type == "cogs")
+
+        cogs_lines._set_cogs()
+
+        self.assertEqual(sum(cogs_lines.mapped("debit")), 300.0)
+        self.assertEqual(sum(cogs_lines.mapped("credit")), 300.0)
 
     def test_cogs_value_falls_back_to_standard_price_without_parent_stock(self):
         """Sin entradas en el padre, FIFO extrapola con el precio estándar del padre."""
@@ -359,8 +370,20 @@ class TestBranchSharedCogs(TransactionCase):
 
         self.assertEqual(price_unit, 100.0)
 
+    def test_inventory_cost_difference_uses_given_quantity(self):
+        """The difference is valued on the invoiced quantity, not on every move of the line."""
+        self.product.with_company(self.parent_company).standard_price = 100.0
+        self._create_done_receipt(self.parent_company, "PO71584D")
+        # A cost the branch kept from before the category was shared: a branch user cannot set it.
+        self.product.with_company(self.branch_company).with_context(disable_auto_revaluation=True).standard_price = 60.0
+        branch_move = self._create_done_receipt(self.branch_company, "PO71584D")
+
+        difference = branch_move._get_inventory_cost_difference(self.branch_company, self.parent_company, 4.0)
+
+        self.assertEqual(difference, (100.0 - 60.0) * 4.0)
+
     def test_branch_only_user_gets_stock_accounting_value(self):
         """A user without access to the parent can compute the branch stock valuation."""
         branch = self.branch_company.with_env(self._branch_only_env())
 
-        self.assertIsInstance(branch.stock_accounting_value(), dict)
+        self.assertIsInstance(branch.get_inventory_accounting_value(), dict)

@@ -1,8 +1,105 @@
 from odoo import models
+from odoo.fields import Domain
 
 
 class StockMove(models.Model):
     _inherit = "stock.move"
+
+    def _search(self, domain, offset=0, limit=None, order=None, **kwargs):
+        """While the root computes a group_cost average, its moves are the group's.
+
+        The core's average searches ('company_id', '=', root): it becomes the group,
+        without the transfers inside it. Other searches are left as they are.
+        """
+        group_ids = self.env.context.get("group_cost_company_ids")
+        if group_ids:
+            root_id = self.env.company.id
+            widened = False
+
+            def widen(condition):
+                nonlocal widened
+                value = condition.value
+                if condition.field_expr == "company_id" and (
+                    (condition.operator == "=" and value == root_id)
+                    or (condition.operator == "in" and list(value) == [root_id])
+                ):
+                    widened = True
+                    return Domain("company_id", "in", group_ids)
+                return condition
+
+            self = self.with_context(group_cost_company_ids=None)  # noqa: PLW0642
+            new_domain = Domain(domain).map_conditions(widen)
+            if widened:
+                domain = new_domain & ~self._get_intra_group_domain(group_ids)
+        return super()._search(domain, offset=offset, limit=limit, order=order, **kwargs)
+
+    def _set_value(self, recompute_date=None, skip_check=False):
+        """A group_cost receipt whose units another company of the group already sold.
+
+        The core only looks for later deliveries of the receipt's own company: when they
+        are on another company of the group, the root replays the group's average.
+        """
+        res = super()._set_value(recompute_date=recompute_date, skip_check=skip_check)
+        if skip_check:
+            return res
+        for root, moves in self._get_group_cost_in_moves().items():
+            group = root._get_cost_group()
+            from_date = min([recompute_date, *moves.mapped("date")] if recompute_date else moves.mapped("date"))
+            later_outs = self.sudo().search_fetch(
+                Domain("product_id", "in", moves.product_id.ids)
+                & Domain("company_id", "in", group.ids)
+                & Domain("is_out", "=", True)
+                & Domain("state", "=", "done")
+                & Domain("date", ">=", from_date)
+                & ~self._get_intra_group_domain(group.ids),
+                ["company_id"],
+            )
+            # Deliveries of the receipt's own company: the core already replays them.
+            if later_outs and not (later_outs.company_id & moves.company_id):
+                products = moves.product_id.sudo().with_company(root)
+                res |= products._correct_inventory_valuation(from_date)
+        return res
+
+    def _get_group_cost_in_moves(self):
+        """Done receipts of group_cost products valued by average, by root company."""
+        by_root = {}
+        for move in self.filtered(lambda m: m.is_in and m.state == "done" and not m.product_id.lot_valuated):
+            root = move.company_id.root_id
+            if root == move.company_id and not root.child_ids:
+                continue
+            product = move.product_id.with_company(root)
+            if product.categ_id._get_shared_valuation(root) != "group_cost" or product.cost_method != "average":
+                continue
+            by_root.setdefault(root, self.browse())
+            by_root[root] |= move
+        return by_root
+
+    def _get_intra_group_domain(self, group_ids):
+        """Moves between companies of the group: transfers, sales and purchases between them.
+
+        A move belongs to one company and is chained to, or done with the partner of,
+        another company of the group; or it returns one of those.
+        """
+        companies = self.env["res.company"].sudo().browse(group_ids)
+        parts = []
+        for company in companies:
+            others = companies - company
+            if not others:
+                continue
+            partner_ids = others.partner_id.ids
+            parts.append(
+                Domain("company_id", "=", company.id)
+                & Domain.OR(
+                    [
+                        Domain("move_orig_ids", "any", [("company_id", "in", others.ids)]),
+                        Domain("move_dest_ids", "any", [("company_id", "in", others.ids)]),
+                        Domain("partner_id.commercial_partner_id", "in", partner_ids),
+                        Domain("picking_id.partner_id.commercial_partner_id", "in", partner_ids),
+                    ]
+                )
+            )
+        intra = Domain.OR(parts)
+        return intra | Domain("origin_returned_move_id", "any", intra)
 
     def _get_cogs_price_unit(self, quantity=0):
         """
@@ -15,9 +112,9 @@ class StockMove(models.Model):
         stock físico propio para esos productos).
 
         La diferencia entre el costo del padre y el de la branch (si existe) NO se
-        registra acá: la calcula y asienta account_move._stock_account_prepare_
-        realtime_out_lines_vals llamando a _get_inventory_cost_difference, para
-        evitar depender de side-effects de contexto entre llamadas.
+        registra acá: la calcula y asienta account_move._get_cogs_lines_vals
+        llamando a _get_inventory_cost_difference, para evitar depender de
+        side-effects de contexto entre llamadas.
 
         :param quantity: cantidad en UOM del producto para calcular el costo total
         :return: precio unitario COGS en la moneda de la compañía
@@ -31,14 +128,14 @@ class StockMove(models.Model):
         branch_context = self.env.context.get("branch_company")
         branch_company = self.env["res.company"].browse(branch_context) if branch_context else False
         if not branch_company:
-            return super()._get_cogs_price_unit(quantity)
+            return self._get_native_cogs_price_unit()
 
         parent_company = branch_company.parent_id
         # Solo interceptar si hay padre y la categoría tiene 'shared_to_branches'
         # activo. shared_to_branches es company_dependent: se lee en el contexto del
         # PADRE (fuente de verdad), no de la branch, donde puede no estar seteado.
         if not parent_company or self.product_id.categ_id._get_shared_valuation(parent_company) != "parent_stock":
-            return super()._get_cogs_price_unit(quantity)
+            return self._get_native_cogs_price_unit()
 
         move_valued_qty = sum(m._get_valued_qty() for m in self)
         cogs_qty = quantity or move_valued_qty
@@ -52,6 +149,10 @@ class StockMove(models.Model):
         # El COGS de la branch siempre se valúa al costo del PADRE.
         return parent_price_unit
 
+    def _get_native_cogs_price_unit(self):
+        # Same price the native account.move.line._get_cogs_value uses for these moves.
+        return self._get_price_unit(include_consigned=True, product=self.product_id[:1])
+
     def _get_branch_parent_unit_costs(self, branch_company, parent_company, quantity=0):
         """
         Calcula el costo unitario del producto de estos moves desde la perspectiva
@@ -62,9 +163,6 @@ class StockMove(models.Model):
 
         :return: tupla (parent_price_unit, branch_price_unit) en moneda de compañía
         """
-        move_valued_qty = sum(m._get_valued_qty() for m in self)
-        cogs_qty = quantity or move_valued_qty
-
         product_parent = self.product_id.sudo().with_company(parent_company)
         product_branch = self.product_id.with_company(branch_company)
 
@@ -96,7 +194,8 @@ class StockMove(models.Model):
             product_branch.lot_valuated and product_branch.cost_method == "average"
         ):
             # FIFO/Average con lotes: valor acumulado de los moves de la branch
-            branch_price_unit = sum(self.mapped("value")) / cogs_qty if cogs_qty else product_branch.standard_price
+            # Signed value / signed qty, so deliveries and returns of the sale line net out.
+            branch_price_unit = self._get_price_unit(product=self.product_id) or product_branch.standard_price
         else:
             branch_price_unit = product_branch.standard_price
 
@@ -104,10 +203,12 @@ class StockMove(models.Model):
 
     def _get_inventory_cost_difference(self, branch_company, parent_company, quantity=0):
         """
-        Diferencia total (costo padre - costo branch) * cantidad valorada, en
-        moneda de compañía, para los moves de este recordset. Positiva cuando el
-        costo del padre es mayor que el de la branch.
+        Diferencia total (costo padre - costo branch) * cantidad, en moneda de
+        compañía, para los moves de este recordset. Positiva cuando el costo del
+        padre es mayor que el de la branch.
 
+        :param quantity: cantidad facturada en la UoM del producto. Sin ella se usa
+            la cantidad valorada de los moves.
         :return: float (0.0 si no hay cantidad o múltiples productos)
         """
         if not self or len(self.product_id) > 1:
@@ -118,9 +219,8 @@ class StockMove(models.Model):
         if not cogs_qty:
             return 0.0
 
-        parent_price_unit, branch_price_unit = self._get_branch_parent_unit_costs(
-            branch_company, parent_company, quantity
-        )
+        # Unit costs come from every move of the line; only the total uses the invoiced quantity.
+        parent_price_unit, branch_price_unit = self._get_branch_parent_unit_costs(branch_company, parent_company)
         return (parent_price_unit - branch_price_unit) * cogs_qty
 
     def _prepare_inventory_difference_lines(self, move, line, price_difference, diff_account):
@@ -145,21 +245,11 @@ class StockMove(models.Model):
         qty = line.quantity or 1.0
         unit = price_difference / qty
 
-        base_vals = {
-            "name": (line.name or "")[:64],
-            "move_id": move.id,
-            "partner_id": move.commercial_partner_id.id,
-            "product_id": line.product_id.id,
-            "product_uom_id": line.product_uom_id.id,
-            "quantity": line.quantity,
-            "analytic_distribution": line.analytic_distribution,
-            "display_type": "cogs",
-            "tax_ids": [],
-            "cogs_origin_id": line.id,
-        }
+        # The difference is in company currency, like the native COGS lines: it goes as balance.
+        base_vals = move._get_cogs_common_vals(line)
         return [
-            {**base_vals, "account_id": diff_account.id, "price_unit": unit, "amount_currency": price_difference},
-            {**base_vals, "account_id": stock_account.id, "price_unit": -unit, "amount_currency": -price_difference},
+            {**base_vals, "account_id": diff_account.id, "price_unit": unit, "balance": price_difference},
+            {**base_vals, "account_id": stock_account.id, "price_unit": -unit, "balance": -price_difference},
         ]
 
     def _get_parent_company_moves(self, parent_company):
