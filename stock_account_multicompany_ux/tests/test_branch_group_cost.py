@@ -276,7 +276,7 @@ class TestBranchGroupCost(TransactionCase):
             self.assertAlmostEqual(product.with_context(to_date=now).total_value, expected)
 
     def test_correcting_a_past_receipt_updates_the_cost(self):
-        """The current cost follows a corrected receipt. The branch's earlier sale keeps its value."""
+        """The current cost follows a corrected receipt, and the branch's earlier sale is repriced."""
         receipt = self._receive(self.parent, self.parent_warehouse, 10, 100.0)
         self._receive(self.branch, self.branch_warehouse, 10, 200.0)
         sale = self._move(self.branch, self.branch_warehouse.lot_stock_id, self.customer_location, 5)
@@ -285,7 +285,7 @@ class TestBranchGroupCost(TransactionCase):
         receipt.value_manual = 2000.0
         # (2000 + 2000) / 20, over the 15 units left.
         self.assertEqual(self._costs(), (200.0, 200.0))
-        self.assertEqual(sale.value, -750.0)
+        self.assertEqual(sale.value, -1000.0)
 
     def test_average_of_several_products_in_one_receipt(self):
         """Each product of a receipt keeps its own average over the group."""

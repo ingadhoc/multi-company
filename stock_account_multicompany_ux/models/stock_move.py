@@ -33,6 +33,47 @@ class StockMove(models.Model):
                 domain = new_domain & ~self._get_intra_group_domain(group_ids)
         return super()._search(domain, offset=offset, limit=limit, order=order, **kwargs)
 
+    def _set_value(self, recompute_date=None, skip_check=False):
+        """A group_cost receipt whose units another company of the group already sold.
+
+        The core only looks for later deliveries of the receipt's own company: when they
+        are on another company of the group, the root replays the group's average.
+        """
+        res = super()._set_value(recompute_date=recompute_date, skip_check=skip_check)
+        if skip_check:
+            return res
+        for root, moves in self._get_group_cost_in_moves().items():
+            group = root._get_cost_group()
+            from_date = min([recompute_date, *moves.mapped("date")] if recompute_date else moves.mapped("date"))
+            later_outs = self.sudo().search_fetch(
+                Domain("product_id", "in", moves.product_id.ids)
+                & Domain("company_id", "in", group.ids)
+                & Domain("is_out", "=", True)
+                & Domain("state", "=", "done")
+                & Domain("date", ">=", from_date)
+                & ~self._get_intra_group_domain(group.ids),
+                ["company_id"],
+            )
+            # Deliveries of the receipt's own company: the core already replays them.
+            if later_outs and not (later_outs.company_id & moves.company_id):
+                products = moves.product_id.sudo().with_company(root)
+                res |= products._correct_inventory_valuation(from_date)
+        return res
+
+    def _get_group_cost_in_moves(self):
+        """Done receipts of group_cost products valued by average, by root company."""
+        by_root = {}
+        for move in self.filtered(lambda m: m.is_in and m.state == "done" and not m.product_id.lot_valuated):
+            root = move.company_id.root_id
+            if root == move.company_id and not root.child_ids:
+                continue
+            product = move.product_id.with_company(root)
+            if product.categ_id._get_shared_valuation(root) != "group_cost" or product.cost_method != "average":
+                continue
+            by_root.setdefault(root, self.browse())
+            by_root[root] |= move
+        return by_root
+
     def _get_intra_group_domain(self, group_ids):
         """Moves between companies of the group: transfers, sales and purchases between them.
 

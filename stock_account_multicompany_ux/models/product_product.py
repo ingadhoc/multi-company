@@ -188,13 +188,10 @@ class ProductProduct(models.Model):
             prices, values = super(ProductProduct, others)._run_avco(
                 at_date=at_date, lot=lot, force_recompute=force_recompute, correction=correction
             )
-        if correction:
-            # The core's replay would rewrite the moves with the root's own average.
-            return prices, values
         group = self.env.company._get_cost_group()
         group_prices, _group_values = super(
             ProductProduct, group_products.with_context(group_cost_company_ids=group.ids)
-        )._run_avco(at_date=at_date, force_recompute=force_recompute)
+        )._run_avco(at_date=at_date, force_recompute=force_recompute, correction=correction)
         own = group_products.with_context(to_date=at_date) if at_date else group_products
         own_qty = {p.id: p.qty_available for p in own._with_valuation_context()}
         group_values = {pid: price * own_qty.get(pid, 0.0) for pid, price in group_prices.items()}
