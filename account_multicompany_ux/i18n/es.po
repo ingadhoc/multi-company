@@ -65,6 +65,40 @@ msgid "Consolidation Company"
 msgstr "Compañía de consolidación"
 
 #. module: account_multicompany_ux
+<<<<<<< 9593cd55333a4b5186ad55dde14c3dba75951191
+||||||| ce0fd45137e0561a9a5722cbd50dab029e96a593
+#: model:ir.model,name:account_multicompany_ux.model_res_partner
+msgid "Contact"
+msgstr "Contacto"
+
+#. module: account_multicompany_ux
+#: model:ir.model.fields,field_description:account_multicompany_ux.field_product_product__standard_price_ids
+#: model:ir.model.fields,field_description:account_multicompany_ux.field_product_template__standard_price_ids
+#: model_terms:ir.ui.view,arch_db:account_multicompany_ux.product_template_form_view
+msgid "Costs"
+msgstr "Costos Contables"
+
+#. module: account_multicompany_ux
+=======
+#: model:ir.model,name:account_multicompany_ux.model_res_partner
+msgid "Contact"
+msgstr "Contacto"
+
+#. module: account_multicompany_ux
+#: model:ir.model.fields,field_description:account_multicompany_ux.field_product_product__standard_price_ids
+#: model:ir.model.fields,field_description:account_multicompany_ux.field_product_template__standard_price_ids
+#: model_terms:ir.ui.view,arch_db:account_multicompany_ux.product_template_form_view
+msgid "Costs"
+msgstr "Costos Contables"
+
+#. module: account_multicompany_ux
+#: model:ir.model.fields,field_description:account_multicompany_ux.field_res_partner__property_credit_limit_ids
+#: model:ir.model.fields,field_description:account_multicompany_ux.field_res_users__property_credit_limit_ids
+msgid "Credit Limits"
+msgstr "Límites de crédito"
+
+#. module: account_multicompany_ux
+>>>>>>> 99a8c27ab629555f2c5f7ba86bea842f8a4d81a4
 #: model:ir.model.fields,field_description:account_multicompany_ux.field_account_change_company__create_uid
 msgid "Created by"
 msgstr ""
@@ -174,6 +208,18 @@ msgstr "Diario"
 #: model:ir.model.fields,help:account_multicompany_ux.field_account_move__company_can_change
 msgid "True if the company has no branches and is not a branch"
 msgstr ""
+
+#. module: account_multicompany_ux
+#: model:ir.model.fields,field_description:account_multicompany_ux.field_res_partner__property_credit_ids
+#: model:ir.model.fields,field_description:account_multicompany_ux.field_res_users__property_credit_ids
+msgid "Total Receivables"
+msgstr "Total por cobrar"
+
+#. module: account_multicompany_ux
+#: model:ir.model.fields,help:account_multicompany_ux.field_res_partner__property_credit_ids
+#: model:ir.model.fields,help:account_multicompany_ux.field_res_users__property_credit_ids
+msgid "Total amount this customer owes you on each company."
+msgstr "Importe total que el cliente le debe en cada compañía."
 
 #. module: account_multicompany_ux
 #. odoo-python
