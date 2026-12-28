@@ -1,5 +1,3 @@
-from unittest.mock import patch
-
 from odoo import Command, fields
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
@@ -7,7 +5,7 @@ from odoo.tests import TransactionCase, tagged
 
 @tagged("post_install", "-at_install")
 class TestBranchGroupCost(TransactionCase):
-    """'Unified cost, stock on the branches': every branch has its own stock and its own
+    """'Unified cost': every branch has its own stock and its own
     valuation, valued at standard cost with one cost for the whole group."""
 
     @classmethod
@@ -94,25 +92,6 @@ class TestBranchGroupCost(TransactionCase):
         # A change on the parent does not reach the branch's costing method.
         self.categ.with_company(self.parent).property_cost_method = "fifo"
         self.assertEqual(branch_categ.property_cost_method, "standard")
-
-    def test_needs_a_warehouse_on_every_branch(self):
-        self.assertTrue(self.categ.with_company(self.parent).can_share_group_cost)
-        self.assertFalse(self.categ.with_company(self.parent).can_share_parent_stock)
-        self.branch_warehouse.active = False
-        categ = self.env["product.category"].with_company(self.parent).create({"name": "Other PC132117"})
-        self.assertFalse(categ.can_share_group_cost)
-        with self.assertRaisesRegex(UserError, "Branch Co PC132117"):
-            categ.shared_to_branches = "group_cost"
-
-    def test_archiving_the_last_branch_warehouse_warns(self):
-        warning = self.branch_warehouse.action_archive()
-        self.assertEqual(warning["tag"], "display_notification")
-        self.assertIn("Branch Co PC132117", warning["params"]["message"])
-        self.assertFalse(self.branch_warehouse.active)
-
-        self.categ.with_company(self.parent).shared_to_branches = "none"
-        self.branch_warehouse.active = True
-        self.assertFalse(self.branch_warehouse.action_archive())
 
     def _move(self, company, source, dest, quantity, unit_cost=None, **vals):
         move = (
@@ -265,6 +244,18 @@ class TestBranchGroupCost(TransactionCase):
         self.assertEqual(sale.value, -600.0)
         self.assertEqual(self._costs(), (150.0, 150.0))
 
+    def test_standard_cost_set_on_a_parent_without_warehouse(self):
+        """A parent that only groups its branches sets the cost by hand: a branch's purchase, with
+        periodic valuation, does not move it."""
+        self.parent_warehouse.active = False
+        self.categ.with_company(self.parent).property_cost_method = "standard"
+        self.product.with_company(self.parent).standard_price = 100.0
+
+        self._receive(self.branch, self.branch_warehouse, 10, 160)
+
+        self.assertEqual(self._costs(), (100.0, 100.0))
+        self.assertEqual(self.product.with_company(self.branch).total_value, 1000.0)
+
     def test_each_company_values_its_own_stock(self):
         """Criterion 8: the value of each company is its own stock at the group's cost, also at a date."""
         self._receive(self.parent, self.parent_warehouse, 10, 100.0)
@@ -340,9 +331,8 @@ class TestBranchGroupCost(TransactionCase):
             )
         )
         entry.action_post()
-        accounts = {self.product: {"valuation": account}}
-        ResCompany = self.registry["res.company"]
+        self.categ.with_company(self.parent).property_stock_valuation_account_id = account
+        self.categ.with_company(self.branch).property_stock_valuation_account_id = account
 
-        with patch.object(ResCompany, "_get_accounts_by_product", lambda self, at_date=None: accounts):
-            self.assertEqual(self.branch.get_inventory_accounting_value()[account], 500.0)
-            self.assertFalse(self.parent.get_inventory_accounting_value().get(account))
+        self.assertEqual(self.branch.get_inventory_accounting_value()[account], 500.0)
+        self.assertFalse(self.parent.get_inventory_accounting_value().get(account))

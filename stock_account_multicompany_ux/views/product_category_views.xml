@@ -8,9 +8,6 @@
             <field name="property_cost_method" position="attributes">
                 <attribute name="readonly">is_valuation_shared_from_parent</attribute>
             </field>
-            <field name="property_valuation" position="attributes">
-                <attribute name="readonly">parent_shared_valuation == 'parent_stock'</attribute>
-            </field>
             <xpath expr="//field[@name='property_valuation']" position="after">
                 <field name="is_valuation_shared_from_parent" invisible="True"/>
                 <field name="parent_shared_valuation" invisible="True"/>
@@ -32,38 +29,15 @@
                 />
                 <field name="is_branch_company" invisible="True"/>
                 <field name="company_has_branches" invisible="True"/>
-                <field name="can_share_parent_stock" invisible="True"/>
-                <field name="can_share_group_cost" invisible="True"/>
-                <div
-                    class="alert alert-info"
-                    role="alert"
-                    colspan="2"
-                    invisible="shared_to_branches != 'parent_stock' or is_branch_company"
-                >
-                    Meant for stock and purchases on this company with branches that only
-                    invoice: the branches take this valuation and invoice the cost of goods
-                    sold at this company's cost. Only while no branch has a warehouse.
-                </div>
                 <div
                     class="alert alert-info"
                     role="alert"
                     colspan="2"
                     invisible="shared_to_branches != 'group_cost' or is_branch_company"
                 >
-                    Every branch keeps stock in its own warehouses, valued at one cost for the
-                    whole group. An average cost here counts the purchases and the quantities of
-                    every company, and transfers inside the group do not change it.
-                    Only while every branch has a warehouse.
-                </div>
-                <div
-                    class="alert alert-warning"
-                    role="alert"
-                    colspan="2"
-                    invisible="is_branch_company or (shared_to_branches != 'parent_stock' or can_share_parent_stock) and (shared_to_branches != 'group_cost' or can_share_group_cost)"
-                >
-                    This option does not fit the warehouses of the branches: "Stock on the parent"
-                    needs no warehouse on any branch, and "Unified cost, stock on the branches"
-                    needs one on every branch.
+                    One cost for the whole group: an average cost here counts the purchases and
+                    the quantities of every company, and transfers inside the group do not change
+                    it. The branches are valued at this cost.
                 </div>
             </xpath>
         </field>

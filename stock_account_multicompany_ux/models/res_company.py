@@ -1,128 +1,130 @@
 from collections import defaultdict
 
-from odoo import models
-from odoo.fields import Domain
+from odoo import api, fields, models
+from odoo.tools import SQL
 
 
 class ResCompany(models.Model):
-    """
-    Override de res.company para adaptar el cálculo del valor contable de
-    inventario (get_inventory_accounting_value) al modelo de branches con valoración
-    compartida.
-
-    Problema que resuelve:
-    - En un grupo con padre + branches, los productos con 'shared_to_branches'
-      registran sus compras/recepciones en el padre, pero las ventas (COGS) se
-      facturan en las branches.
-    - BRANCH: esos asientos de COGS sobre la cuenta de valoración no representan
-      stock físico de la branch (el stock vive en el padre); inflan su reporte de
-      Inventory Valuation con movimientos que se contrarrestan. Hay que excluir
-      los productos compartidos del cálculo de la branch.
-    - PADRE: si solo cuenta sus propios asientos, ve las compras pero no las
-      ventas hechas en las branches, así que su valoración queda alta y el reporte
-      le sugiere un ajuste. El padre debe consolidar (consumir) el COGS de las
-      branches: sumar los AMLs de todo el grupo para los productos compartidos.
-
-    Nota sobre shared_to_branches: es company_dependent y su fuente de verdad es
-    la compañía raíz. Por eso resolvemos las categorías compartidas con
-    with_company(root_id) y filtramos por categ_id (campo normal), en vez de
-    evaluar el flag company_dependent dentro del dominio (que en contexto de la
-    branch puede no estar seteado y no excluiría nada).
-    """
-
     _inherit = "res.company"
 
-    def _get_branch_warehouses(self):
-        """Active warehouses of the branches of this company's group."""
+    is_same_legal_entity = fields.Boolean(
+        string="Same Legal Entity as the Parent",
+        compute="_compute_is_same_legal_entity",
+        store=True,
+        readonly=False,
+        help="The branch and its parent company are the same legal entity. When one of them "
+        "invoices what another one delivered, the inventory valuation counts that cost of goods "
+        "sold on the company that delivered.\n"
+        "Leave it unchecked for a branch with its own tax ID: the cost stays on the company that "
+        "invoices, as a debt between the companies.",
+    )
+
+    # Only suggested from the tax ID when the branch is created or edited in the form: a later
+    # change of the tax ID must not move the inventory valuation on its own.
+    @api.depends("parent_id")
+    def _compute_is_same_legal_entity(self):
+        for company in self:
+            company.is_same_legal_entity = company._suggest_same_legal_entity(company.partner_id.vat)
+
+    @api.onchange("vat")
+    def _onchange_vat_same_legal_entity(self):
+        self.is_same_legal_entity = self._suggest_same_legal_entity(self.vat)
+
+    def _suggest_same_legal_entity(self, vat):
         self.ensure_one()
-        root = self.root_id
-        return (
-            self.env["stock.warehouse"]
-            .sudo()
-            .search([("company_id", "child_of", root.id), ("company_id", "!=", root.id)])
-        )
-
-    def _get_branches_without_warehouse(self):
-        """Branches of this company's group with no active warehouse."""
-        self.ensure_one()
-        root = self.root_id
-        branches = self.sudo().search([("id", "child_of", root.id), ("id", "!=", root.id)])
-        return branches - self._get_branch_warehouses().company_id
-
-    def get_inventory_accounting_value(self, at_date=None):
-        """
-        Calcula el valor contable del inventario para la compañía.
-
-        - PADRE (con child_ids): AMLs propios + AMLs de las branches de productos
-          con 'parent_stock', de modo que el COGS facturado en las branches
-          consuma su valoración.
-        - BRANCH (sin child_ids): solo AMLs propios, sin los productos con
-          'parent_stock' (su valoración es del padre).
-
-        :param at_date: fecha de corte (None = saldo actual)
-        :return: dict {account.account: balance_sum}
-        """
-        self.ensure_one()
-
-        if not self.parent_id and not self.child_ids:
-            return super().get_inventory_accounting_value(at_date=at_date)
-
-        accounts_by_product = self._get_accounts_by_product(at_date)
-        stock_valuation_accounts_ids = {
-            accounts["valuation"].id for accounts in accounts_by_product.values() if accounts["valuation"]
-        }
-
-        # Categorías compartidas según la RAÍZ del grupo (fuente de verdad del
-        # flag company_dependent). Filtramos por categ_id, no por el flag.
-        shared_categ_ids = (
-            self.env["product.category"]
-            .sudo()
-            .with_company(self.root_id)
-            .search([("shared_to_branches", "=", "parent_stock")])
-            .ids
-        )
-
-        base = Domain(
-            [
-                ("account_id", "in", list(stock_valuation_accounts_ids)),
-                ("parent_state", "=", "posted"),
-            ]
-        )
-        if at_date:
-            base &= Domain([("date", "<=", at_date)])
-
-        # --- PADRE ---
-        # Its own entries, plus the branches' ones only for 'Stock on the parent':
-        # with any other option each branch books its own stock.
-        if self.child_ids:
-            domain = base & (
-                Domain([("company_id", "=", self.id)])
-                | Domain(
-                    [
-                        ("company_id", "in", self.child_ids.ids),
-                        ("product_id.categ_id", "in", shared_categ_ids),
-                    ]
-                )
-            )
-        else:
-            # --- BRANCH ---
-            # Solo asientos propios de productos NO compartidos (los compartidos son
-            # valoración del padre; excluirlos limpia el reporte de la branch).
-            domain = base & Domain(
-                [
-                    ("company_id", "=", self.id),
-                    ("product_id.categ_id.id", "not in", shared_categ_ids),
-                ]
-            )
-        account_data = defaultdict(float)
-        for account, balance in (
-            self.env["account.move.line"].sudo()._read_group(domain, ["account_id"], ["balance:sum"])
-        ):
-            account_data[account] += balance
-
-        return dict(account_data)
+        if not self.parent_id:
+            return False
+        return not vat or vat == self.sudo().parent_id.root_id.vat
 
     def _get_cost_group(self):
-        """The root company of ``self`` and all its branches: they share a group_cost cost."""
+        """The root company of ``self`` and all its branches."""
         self.ensure_one()
         return self.env["res.company"].sudo().search([("id", "child_of", self.root_id.id)])
+
+    def _get_same_legal_entity_companies(self):
+        """The companies of the group that are one legal entity: the root and its marked branches."""
+        self.ensure_one()
+        return self._get_cost_group().filtered(lambda c: not c.parent_id or c.is_same_legal_entity)
+
+    def get_inventory_accounting_value(self, at_date=None):
+        """Count the cost of goods sold on the company that delivered.
+
+        A branch that invoices what another company delivered credits the stock valuation
+        account with units it never had: it would show an adjustment on both companies.
+        """
+        res = super().get_inventory_accounting_value(at_date=at_date)
+        entity = self._get_same_legal_entity_companies()
+        if len(entity) < 2 or self not in entity:
+            return res
+        values = defaultdict(float, res)
+        for invoicing_id, delivering_id, account_id, balance in self._get_cogs_delivered_by_others(entity, at_date):
+            account = self.env["account.account"].browse(account_id)
+            if delivering_id == self.id:
+                values[account] += balance
+            elif invoicing_id == self.id:
+                values[account] -= balance
+        return {account: value for account, value in values.items() if not self.currency_id.is_zero(value)}
+
+    def _get_cogs_delivered_by_others(self, entity, at_date=None):
+        """Balance of the stock valuation account booked by the invoices of a company of ``entity``
+        for what another one delivered.
+
+        Taken sale by sale. A line delivered from several companies is split by the value each
+        one delivered.
+
+        :return: [(invoicing company id, delivering company id, account id, balance)]
+        """
+        accounts = self.env["account.account"]
+        for company in entity:
+            categories = self.env["product.category"].sudo().with_company(company)
+            accounts |= company.account_stock_valuation_id
+            accounts |= categories.search(
+                [("property_stock_valuation_account_id", "!=", False)]
+            ).property_stock_valuation_account_id
+        if not accounts:
+            return []
+        self.env["account.move.line"].flush_model(
+            ["account_id", "balance", "cogs_origin_id", "company_id", "date", "display_type", "parent_state"]
+        )
+        self.env["account.move.line"].flush_model(["sale_line_ids"])
+        self.env["stock.move"].flush_model(["company_id", "is_out", "sale_line_id", "state", "value"])
+        return self.env.execute_query(
+            SQL(
+                """
+                WITH cogs AS (
+                    SELECT id, company_id, account_id, balance, cogs_origin_id
+                      FROM account_move_line
+                     WHERE display_type = 'cogs'
+                       AND parent_state = 'posted'
+                       AND company_id = ANY(%(companies)s)
+                       AND account_id = ANY(%(accounts)s)
+                       AND cogs_origin_id IS NOT NULL
+                       %(date_filter)s
+                ), delivered AS (
+                    SELECT rel.invoice_line_id AS origin_id,
+                           sm.company_id,
+                           SUM(sm.value) AS value,
+                           SUM(SUM(sm.value)) OVER (PARTITION BY rel.invoice_line_id) AS total
+                      FROM sale_order_line_invoice_rel rel
+                      JOIN stock_move sm ON sm.sale_line_id = rel.order_line_id
+                     WHERE sm.state = 'done'
+                       AND sm.is_out
+                       AND rel.invoice_line_id IN (SELECT cogs_origin_id FROM cogs)
+                  GROUP BY rel.invoice_line_id, sm.company_id
+                )
+                SELECT cogs.company_id,
+                       delivered.company_id,
+                       cogs.account_id,
+                       SUM(cogs.balance * delivered.value / delivered.total)
+                  FROM cogs
+                  JOIN delivered ON delivered.origin_id = cogs.cogs_origin_id
+                 WHERE delivered.total != 0
+                   AND delivered.company_id != cogs.company_id
+                   AND delivered.company_id = ANY(%(companies)s)
+              GROUP BY cogs.company_id, delivered.company_id, cogs.account_id
+                """,
+                companies=entity.ids,
+                accounts=accounts.ids,
+                date_filter=SQL("AND date <= %s", at_date) if at_date else SQL(),
+            )
+        )

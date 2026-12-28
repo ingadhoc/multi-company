@@ -16,8 +16,7 @@ Stock Account Multicompany Usability
 
 Extends the stock integration for multi-company setups where a parent company has
 one or more branch companies. Two independent features: **Shared Stock Valuation
-to Branches**, where branches calculate COGS using the parent company's inventory
-cost instead of their own to keep a single unified cost across the group; and
+to Branches**, to keep one cost for the whole group; and
 **Branch Stock**, which lets a user see where the group's stock is, without
 changing the quantity on hand of their own company.
 
@@ -25,62 +24,43 @@ Features
 --------
 
 - **Shared Stock Valuation to Branches** (``product.category``): company-dependent
-  selection, edited on the parent company and synced to its branches, with three
+  selection, edited on the parent company and synced to all its branches, with two
   options:
 
-  - **Not shared**: the parent and each branch value their stock on their own.
-  - **Stock on the parent**: for a parent company that keeps the stock and the
-    purchases while its branches only invoice (for example, a branch to invoice in
-    B). The parent's costing method, valuation and accounts are propagated to the
-    branches, and their invoices take the cost of goods sold at the parent's cost.
-    It can only be chosen while no branch has an active warehouse, and a branch
-    cannot create or unarchive a warehouse while its parent uses it.
-  - **Unified cost, stock on the branches**: every branch keeps stock in its own
-    warehouses, valued at standard cost whatever the parent uses, with its own
-    inventory valuation (periodic or perpetual). The cost is one for the whole
-    group and is computed on the parent: with an average cost, Odoo's own average
-    runs over the moves and the quantities of every company of the group, so a
-    purchase or a landed cost of any company moves it. Transfers inside the group
-    (chained moves, sales and purchases between its companies, and their returns)
-    are left out: they do not change the cost, and the units in transit still
-    count. The branches take the current cost, with no cost history of their own:
-    a valuation at a date (closing, report) on a branch takes the group's cost at
-    that date from the parent. It can only be chosen while every branch has an
-    active warehouse; archiving the last warehouse of a branch shows a warning.
-    It replaces "Parent's cost, stock on the branches" of 19.0, which the upgrade
-    turns into this option.
+  - **Not shared**: the parent and each branch value their stock on their own. A
+    branch that sells from another company's warehouse takes the cost of that
+    delivery, as in standard Odoo.
+  - **Unified cost**: one cost for the whole group, computed on the parent. With an
+    average cost, Odoo's own average runs over the moves and the quantities of every
+    company of the group, so a purchase or a landed cost of any company moves it.
+    Transfers inside the group (chained moves, sales and purchases between its
+    companies, and their returns) are left out: they do not change the cost, and the
+    units in transit still count. The branches are valued at standard cost with the
+    group's cost, each with its own inventory valuation (periodic or perpetual), and
+    keep no cost history: a valuation at a date takes the group's cost at that date
+    from the parent. Branches with and without a warehouse can be in the same group.
 
-- **Locked on branches**: while a category is shared, a branch cannot change what
-  the parent sets (the costing method; with "Stock on the parent", also the
-  valuation, the accounts and the stock journal), nor the cost of its products. To configure
-  a branch on its own, set the field to "Not shared" on the parent company.
+  The upgrade from 19.0 turns "Parent's cost, stock on the branches" into "Unified
+  cost", and "Stock on the parent" into "Not shared".
 
-- **Branch-aware COGS price** (``stock.move``): ``_get_cogs_price_unit()``
-  returns, when a branch generates COGS entries for a category with shared
-  valuation, the cost of the parent company.
-  Supports standard, average, and FIFO cost methods. For FIFO it looks up
-  equivalent parent-company stock moves and weights their value by quantity;
-  when none exist it falls back to the parent's standard price.
+- **Locked on branches**: while a category is shared, a branch cannot change its
+  costing method nor the cost of its products. To configure a branch on its own, set
+  the field to "Not shared" on the parent company.
 
-- **Branch-aware COGS value** (``account.move.line``): overrides
-  ``_get_cogs_value()`` to apply the same parent-cost logic even when there are
-  no associated stock moves (e.g. service products billed from a branch, or
-  credit notes). With no stock moves, standard/average take the parent's
-  standard price and FIFO is valued with ``product._get_fifo_value()`` in the
-  parent company, same as standard Odoo. Also respects reversed-entry lines to
-  avoid re-computing already-posted COGS. When the value of a stock move changes
-  later, the posted COGS of a shared category is not recomputed with the branch
-  cost (``_set_cogs()``).
+- **Same Legal Entity as the Parent** (``res.company``): marks a branch that is the
+  same legal entity as its parent company. It is suggested from the tax ID (empty, or
+  the parent's one).
 
-- **Inventory difference lines** (``account.move``): overrides
-  ``_get_cogs_lines_vals()`` to post the price
-  difference between the branch cost and the parent cost to the appropriate
-  inventory difference account when real-time valuation is active.
+- **Accounting value on the company that delivered**
+  (``res.company.get_inventory_accounting_value``): when a company invoices what another
+  one delivered, and both are the same legal entity, the inventory valuation and its
+  closing count that cost of goods sold on the company that delivered. It is decided
+  sale by sale, and a line delivered from several companies is split by the value each
+  one delivered. Invoices without a sales order, and point of sale orders, are not
+  covered: their cost stays on the company that invoices.
 
-- **Accounting value per company** (``res.company.get_inventory_accounting_value``): the
-  parent adds the branches' valuation entries only for "Stock on the parent"
-  categories, and a branch leaves those out. With the other options each company
-  books its own stock.
+- **Cost of goods sold for branch users** (``account.move.line``): the invoice takes the
+  cost of the delivery also when the user cannot access the company that delivered.
 
 - **Branch Stock** (``stock.location``, ``stock.quant`` access restrictions): new privilege
   that lets a user read the locations and quants of the whole parent/branches scheme,
@@ -100,7 +80,7 @@ Installation
 
 To install this module, you need to:
 
-#. Install ``account_multicompany_ux`` and ``stock_account`` (declared as
+#. Install ``account_multicompany_ux``, ``sale_stock`` and ``stock_account`` (declared as
    dependencies; they are installed automatically).
 #. Install this module.
 
@@ -114,10 +94,10 @@ Configuration
 
 #. On the **parent** company, open **Inventory → Configuration → Product
    Categories** and edit the category you want to share.
-#. In the *Accounting* tab, enable **Shared Stock Valuation to
-   Branches**.
-#. Save. The module will immediately propagate the costing method and valuation
-   type to all branches that the current user can access.
+#. In the *Accounting* tab, set **Shared Stock Valuation to Branches**.
+#. Save. The option reaches every branch of the group.
+#. On each branch, review **Same Legal Entity as the Parent**
+   (**Settings → Users & Companies → Companies**).
 
 .. note::
    The **Shared Stock Valuation to Branches** field is only visible when

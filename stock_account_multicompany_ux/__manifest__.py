@@ -24,6 +24,7 @@
     "website": "www.adhoc.com.ar",
     "license": "AGPL-3",
     "depends": [
+        "sale_stock",
         "stock_account",
         "account_multicompany_ux",
     ],
@@ -33,6 +34,7 @@
         "data/ir_default.xml",
         "views/product_category_views.xml",
         "views/product_views.xml",
+        "views/res_company_views.xml",
     ],
     "demo": [],
     "uninstall_hook": "uninstall_hook",

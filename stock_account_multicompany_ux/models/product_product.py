@@ -105,7 +105,7 @@ class ProductProduct(models.Model):
             )
 
     # -------------------------------------------------------------------------
-    # Unified cost, stock on the branches (group_cost)
+    # Unified cost (group_cost)
     # -------------------------------------------------------------------------
 
     def _get_group_cost_products(self):
