@@ -16,12 +16,9 @@ class StockMove(models.Model):
         # Company of the invoice, sent by _get_cogs_value: it may not be the one of the moves.
         branch_company = self.env["res.company"].browse(self.env.context.get("branch_company"))
         parent_company = branch_company.parent_id
-        # The category is company dependent and the parent is the one that sets it.
-        if (
-            len(self.product_id) != 1
-            or not parent_company
-            or self.product_id.categ_id._get_shared_valuation(parent_company) != "parent_stock"
-        ):
+        # _get_cogs_value already checked the category of the invoiced product: the moves can
+        # be of several products, the components of a kit.
+        if not parent_company:
             return super()._get_cogs_price_unit(quantity)
         # sudo: a branch user may not have access to the parent.
         return super(StockMove, self.sudo().with_company(parent_company))._get_cogs_price_unit(quantity)

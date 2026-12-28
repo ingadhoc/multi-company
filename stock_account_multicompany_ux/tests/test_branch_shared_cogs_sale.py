@@ -127,8 +127,8 @@ class TestBranchSharedCogsSale(TransactionCase):
         self._set_done(move, 10.0, lot)
         return lot
 
-    def _sell(self, product, quantity, delivered=None, lot=None):
-        """Sale order of the parent, delivered from its warehouse. Return it with its delivery."""
+    def _confirm_order(self, product, quantity):
+        """Sale order of the parent, still to be delivered from its warehouse."""
         order = self.env["sale.order"].create(
             {
                 "partner_id": self.partner.id,
@@ -150,6 +150,11 @@ class TestBranchSharedCogsSale(TransactionCase):
         if "ignore_exception" in order._fields:
             order.ignore_exception = True
         order.action_confirm()
+        return order
+
+    def _sell(self, product, quantity, delivered=None, lot=None):
+        """Sale order of the parent, delivered from its warehouse. Return it with its delivery."""
+        order = self._confirm_order(product, quantity)
         move = order.order_line.move_ids
         self._set_done(move, delivered or quantity, lot)
         return order, move
@@ -272,3 +277,45 @@ class TestBranchSharedCogsSale(TransactionCase):
         )
 
         self._assert_cogs(self._invoice_on_branch(order, user=user), 400.0)
+
+    def test_kit_with_two_components(self):
+        """The kit costs what its components cost on the parent."""
+        if "mrp.bom" not in self.env or "bom_line_id" not in self.env["stock.move"]._fields:
+            self.skipTest("sale_mrp is not installed")
+        for cost_method in ("standard", "average", "fifo"):
+            with self.subTest(cost_method):
+                kit = self._create_product(cost_method, cost=0.0)
+                components = self._create_product(cost_method) | self._create_product(cost_method)
+                for component, cost in zip(components, (100.0, 50.0)):
+                    self._receive(component, cost)
+                self.env["mrp.bom"].create(
+                    {
+                        "product_tmpl_id": kit.product_tmpl_id.id,
+                        "type": "phantom",
+                        "company_id": False,
+                        "bom_line_ids": [
+                            Command.create({"product_id": components[0].id, "product_qty": 2.0}),
+                            Command.create({"product_id": components[1].id, "product_qty": 1.0}),
+                        ],
+                    }
+                )
+                order = self._confirm_order(kit, 2.0)
+                for move in order.order_line.move_ids:
+                    self._set_done(move, move.product_uom_qty)
+
+                self._assert_cogs(self._invoice_on_branch(order), 500.0)
+
+    def test_cost_drops_between_invoices(self):
+        """Invoice 8 at 100 and, with the cost at 50, the other 2: the 10 end at 50 each."""
+        product = self._create_product("standard")
+        self._receive(product, 100.0)
+        order = self._confirm_order(product, 10.0)
+        self._assert_cogs(self._invoice_on_branch(order, 8.0), 800.0)
+
+        product.standard_price = 50.0
+        second = self._invoice_on_branch(order)
+        self._assert_cogs(second, -300.0)
+
+        refund = second._reverse_moves([{"invoice_date": "2026-01-16", "date": "2026-01-16"}])
+        refund.action_post()
+        self._assert_cogs(refund, 300.0)

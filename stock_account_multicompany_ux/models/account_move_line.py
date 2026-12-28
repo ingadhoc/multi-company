@@ -43,12 +43,15 @@ class AccountMoveLine(models.Model):
         # --- Caso 1: Línea de nota de crédito (rectificación) ---
         # Si la factura original ya tiene COGS contabilizado, reutilizar ese precio
         # para garantizar simetría contable y evitar recalcular.
+        valuation_account = self.product_id.product_tmpl_id.get_product_accounts(
+            fiscal_pos=self.move_id.fiscal_position_id
+        )["stock_valuation"]
         original_line = self.move_id.reversed_entry_id.line_ids.filtered(
             lambda l: (
                 l.display_type == "cogs"
                 and l.product_id == self.product_id
                 and l.product_uom_id == self.product_uom_id
-                and l.price_unit >= 0
+                and l.account_id == valuation_account
             )
         )
         original_line = original_line and original_line[0]
@@ -84,12 +87,10 @@ class AccountMoveLine(models.Model):
 
         # Descontar el valor de COGS ya contabilizado en asientos anteriores
         # (ej. entregas parciales previamente facturadas) para evitar doble registro.
-        # `abs()` es imprescindible: en una nota de crédito `_get_cogs_qty()` devuelve
-        # la cantidad negada, por lo que `price_unit * cogs_qty` es negativo. El signo
-        # del refund lo aplica `_stock_account_prepare_realtime_out_lines_vals`
-        # (sign = -1 if out_refund); si devolviéramos un COGS negativo la doble
-        # negación cancelaría esa inversión y el asiento de la NC saldría con la misma
-        # dirección que la factura. Se convierte a la UoM del producto igual que Odoo
-        # estándar (no usar `self.quantity` crudo: rompe si la línea está en otra UoM).
+        # El resultado puede ser negativo: si el costo bajó entre dos facturas, la segunda
+        # devuelve lo que la primera asentó de más. En una nota de crédito `_get_cogs_qty()`
+        # ya viene negada y el signo lo aplica quien arma el asiento, igual que en Odoo.
+        # Se convierte a la UoM del producto (no usar `self.quantity` crudo).
         line_quantity_uom = self.product_uom_id._compute_quantity(self.quantity, self.product_id.uom_id)
-        return abs((price_unit * cogs_qty - self._get_posted_cogs_value()) / line_quantity_uom)
+        cogs_value = (price_unit * cogs_qty - self._get_posted_cogs_value()) / line_quantity_uom
+        return -cogs_value if self.move_id.move_type == "out_refund" else cogs_value
