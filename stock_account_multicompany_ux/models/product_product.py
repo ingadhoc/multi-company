@@ -149,6 +149,11 @@ class ProductProduct(models.Model):
                 if branch_product._get_shared_costs() != costs:
                     branch_product.with_context(shared_valuation_sync=True, disable_auto_revaluation=True).write(costs)
 
+    def _recompute_group_cost(self):
+        """Compute the group's cost with the stock of every company, and copy it to the branches."""
+        self._get_group_average_products().sudo()._update_standard_price()
+        self._sync_shared_cost_to_branches()
+
     def _update_standard_price(self, extra_value=None, extra_quantity=None):
         group_products = self._get_group_cost_products()
         if group_products and self.env.company.parent_id:

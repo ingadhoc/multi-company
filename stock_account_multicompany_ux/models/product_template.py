@@ -45,10 +45,24 @@ class ProductTemplate(models.Model):
                 is_branch and template.categ_id._get_shared_valuation(root_company) != "none"
             )
 
+    @api.depends_context("company")
+    @api.depends("company_id", "categ_id.shared_to_branches")
+    def _compute_cost_method(self):
+        """The core takes the method of the product's company: for a product of a branch, the
+        root would see the branch's standard cost and never compute the group's cost."""
+        super()._compute_cost_method()
+        root = self.env.company
+        if root.parent_id:
+            return
+        for template in self.filtered("company_id"):
+            categ = template.categ_id
+            if template.company_id.sudo().root_id == root and categ._get_shared_valuation(root) == "group_cost":
+                template.cost_method = categ.sudo().with_company(root).property_cost_method or root.sudo().cost_method
+
     def write(self, vals):
         res = super().write(vals)
         if "categ_id" in vals:
-            self.product_variant_ids.with_company(self.env.company.root_id)._sync_shared_cost_to_branches()
+            self.product_variant_ids.with_company(self.env.company.root_id)._recompute_group_cost()
         return res
 
     @api.depends_context("company")

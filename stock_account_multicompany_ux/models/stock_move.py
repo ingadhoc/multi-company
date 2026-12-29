@@ -52,14 +52,41 @@ class StockMove(models.Model):
                 & Domain("state", "=", "done")
                 & Domain("date", ">=", from_date)
                 & ~self._get_intra_group_domain(group.ids),
-                ["company_id"],
+                ["company_id", "value"],
             )
             # Also with deliveries of the receipt's own company: the core replays them on the
             # active company, which may not be the root.
             if later_outs:
                 products = moves.product_id.sudo().with_company(root)
-                res |= products._correct_inventory_valuation(from_date)
+                old_values = {move: move.value for move in later_outs}
+                products._correct_inventory_valuation(from_date)
+                # The core only returns the root's moves.
+                changed = later_outs.filtered(lambda move, old=old_values: move.value != old[move])
+                changed._set_group_produced_value()
+                res |= changed
         return res
+
+    def _set_group_produced_value(self):
+        """mrp_account follows a corrected component up to what was produced with it, but not
+        when the active company is a branch, on standard cost."""
+        if "raw_material_production_id" not in self._fields:
+            return
+        productions = self.raw_material_production_id.filtered(lambda production: production.state == "done")
+        produced = productions.move_finished_ids.filtered(lambda move: move.state == "done")
+        if produced:
+            produced._set_value(recompute_date=min(produced.mapped("date")))
+
+    def _get_value_from_production(self, quantity):
+        """mrp_account values what is produced only with average cost or FIFO: a branch is on
+        standard cost, so the root's method decides."""
+        company, root = self.company_id, self.company_id.root_id
+        if (
+            company != root
+            and self.env.company != root
+            and self.product_id.categ_id._get_shared_valuation(root) == "group_cost"
+        ):
+            return self.sudo().with_company(root)._get_value_from_production(quantity)
+        return super()._get_value_from_production(quantity)
 
     def _get_group_cost_in_moves(self):
         """Done receipts of group_cost products valued by average, by root company."""

@@ -106,6 +106,11 @@ class ProductCategory(models.Model):
             self._propagate_valuation_to_branches(
                 copy_valuation=bool({"shared_to_branches", "property_valuation"} & vals.keys())
             )
+        # The core only recomputes the cost when the costing method changes.
+        if vals.get("shared_to_branches") == "group_cost" and not self.env.context.get("shared_valuation_sync"):
+            self.env["product.product"].with_context(active_test=False).search(
+                [("categ_id", "in", self.ids)]
+            )._recompute_group_cost()
         return res
 
     @api.model_create_multi

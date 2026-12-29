@@ -1,5 +1,7 @@
 import itertools
+from datetime import timedelta
 
+from freezegun import freeze_time
 from odoo import Command, fields
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
@@ -433,3 +435,93 @@ class TestBranchGroupCost(TransactionCase):
 
         self.assertEqual(self.branch.get_inventory_accounting_value()[account], 500.0)
         self.assertFalse(self.parent.get_inventory_accounting_value().get(account))
+
+    def test_product_of_a_branch_takes_the_average(self):
+        self.product.company_id = self.branch
+        self._receive(self.branch, self.branch_warehouse, 10, 100.0)
+        self._receive(self.branch, self.branch_warehouse, 10, 200.0)
+        self.assertEqual(self._costs(), (150.0, 150.0))
+
+    def test_manual_cost_of_a_product_of_a_branch(self):
+        """The next purchase starts from the cost set by hand on the parent."""
+        self.product.company_id = self.branch
+        self._receive(self.branch, self.branch_warehouse, 10, 100.0)
+        self.product.with_company(self.parent).standard_price = 130.0
+        self.assertEqual(self._costs(), (130.0, 130.0))
+        # The core skips a receipt done in the same second as the manual cost.
+        with freeze_time(fields.Datetime.now() + timedelta(minutes=1)):
+            self._receive(self.branch, self.branch_warehouse, 10, 200.0)
+        self.assertEqual(self._costs(), (165.0, 165.0))
+
+    def _stock_without_sharing(self, branch_method):
+        """10 units at 100 on the parent and 10 at 200 on the branch, each with its own cost."""
+        categ = self.categ.with_company(self.parent).copy({"shared_to_branches": "none"})
+        categ.property_cost_method = "average"
+        categ.with_company(self.branch).property_cost_method = branch_method
+        self.product.with_company(self.parent).categ_id = categ
+        self._receive(self.parent, self.parent_warehouse, 10, 100.0)
+        self._receive(self.branch, self.branch_warehouse, 10, 200.0)
+        self.assertEqual(self._costs()[0], 100.0)
+        return categ
+
+    def test_product_with_stock_moves_to_a_unified_category(self):
+        self._stock_without_sharing("average")
+        self.product.with_company(self.parent).categ_id = self.categ
+        self.assertEqual(self._costs(), (150.0, 150.0))
+
+    def test_category_with_stock_becomes_unified(self):
+        for branch_method in ("average", "standard"):
+            with self.subTest(branch_method=branch_method):
+                self.product = self.product.with_company(self.parent).create(
+                    {"name": "With stock PC132117", "is_storable": True, "categ_id": self.categ.id}
+                )
+                categ = self._stock_without_sharing(branch_method)
+                categ.with_company(self.parent).shared_to_branches = "group_cost"
+                self.assertEqual(self._costs(), (150.0, 150.0))
+
+    def _produce(self, quantity, component):
+        product = self.product.with_company(self.parent).create(
+            {"name": "Produced PC132117", "is_storable": True, "categ_id": self.categ.id}
+        )
+        bom = self.env["mrp.bom"].create(
+            {
+                "product_tmpl_id": product.product_tmpl_id.id,
+                "company_id": self.branch.id,
+                "bom_line_ids": [Command.create({"product_id": component.id, "product_qty": 2})],
+            }
+        )
+        production = (
+            self.env["mrp.production"]
+            .with_company(self.branch)
+            .create(
+                {
+                    "product_id": product.id,
+                    "product_qty": quantity,
+                    "bom_id": bom.id,
+                    "company_id": self.branch.id,
+                }
+            )
+        )
+        production.action_confirm()
+        production.qty_producing = quantity
+        for move in production.move_raw_ids:
+            move.quantity = move.product_uom_qty
+            move.picked = True
+        production.button_mark_done()
+        self.assertEqual(production.state, "done")
+        return production
+
+    def test_branch_production_takes_the_cost_of_its_components(self):
+        if "mrp_account" not in self.env.registry._init_modules:
+            self.skipTest("mrp_account is not installed")
+        component = self.product
+        receipt = self._receive(self.branch, self.branch_warehouse, 10, 50.0)
+        production = self._produce(3, component)
+        self.product = production.product_id
+        with self.subTest("produced"):
+            self.assertEqual(production.move_finished_ids.value, 300.0)
+            self.assertEqual(self._costs(), (100.0, 100.0))
+        receipt.value_manual = 600.0
+        with self.subTest("the receipt of the component is corrected"):
+            self.assertEqual(production.move_finished_ids.value, 360.0)
+            self.assertEqual(self._costs(), (120.0, 120.0))
