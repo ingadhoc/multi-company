@@ -86,6 +86,9 @@ class ResCompany(models.Model):
         an adjustment on both companies.
         """
         res = super().get_inventory_accounting_value(at_date=at_date)
+        # The query below does not apply the access rules.
+        if not self.env.su and self not in self.env.user.company_ids:
+            return res
         companies = self._get_cogs_on_delivering_companies()
         if len(companies) < 2 or self not in companies:
             return res

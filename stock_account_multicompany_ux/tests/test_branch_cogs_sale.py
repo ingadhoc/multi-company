@@ -1,4 +1,5 @@
 from odoo import Command
+from odoo.exceptions import AccessError
 from odoo.tests import TransactionCase, new_test_user, tagged
 
 
@@ -245,17 +246,84 @@ class TestBranchCogsSale(TransactionCase):
 
         self._assert_cogs(self._invoice(order), 400.0)
 
+    def _branch_user(self, company, login):
+        return new_test_user(
+            self.env,
+            login=login,
+            groups="base.group_user,account.group_account_invoice,stock.group_stock_user",
+            company_id=company.id,
+            company_ids=[Command.set(company.ids)],
+        )
+
+    def test_branch_user_does_not_read_other_companies(self):
+        """The cost is given for the user's own invoices only, and no value of the parent."""
+        product = self._create_product("average")
+        self._receive(product, 100.0)
+        invoice = self._invoice(self._sell(product, 4.0)[0])
+        line = invoice.invoice_line_ids
+        self.env.invalidate_all()
+
+        other_user = self._branch_user(self.store, "store_only_sale")
+        for method in ("_get_cogs_value", "_use_inventory_valuation"):
+            with self.subTest(method), self.assertRaises(AccessError):
+                getattr(line.with_user(other_user).with_context(allowed_company_ids=self.store.ids), method)()
+
+        self.assertEqual(self.parent.get_inventory_accounting_value().get(self.valuation), -400.0)
+        user = self._branch_user(self.branch, "branch_only_value")
+        parent = self.parent.with_user(user).with_context(allowed_company_ids=self.branch.ids)
+        self.assertFalse(parent.get_inventory_accounting_value().get(self.valuation))
+
+    def test_branch_user_invoices_a_sale_of_the_parent(self):
+        """The sales order is also on the company the user cannot access."""
+        product = self._create_product("average")
+        self._receive(product, 100.0)
+        order = (
+            self.env["sale.order"]
+            .with_company(self.parent)
+            .create(
+                {
+                    "partner_id": self.partner.id,
+                    "company_id": self.parent.id,
+                    "warehouse_id": self.warehouse.id,
+                    "order_line": [Command.create({"product_id": product.id, "product_uom_qty": 4.0})],
+                }
+            )
+        )
+        order.action_confirm()
+        self._set_done(order.order_line.move_ids, 4.0)
+        invoice = (
+            self.env["account.move"]
+            .with_company(self.branch)
+            .create(
+                {
+                    "move_type": "out_invoice",
+                    "company_id": self.branch.id,
+                    "partner_id": self.partner.id,
+                    "invoice_date": "2026-01-15",
+                    "invoice_line_ids": [
+                        Command.create(
+                            {
+                                "product_id": product.id,
+                                "quantity": 4.0,
+                                "price_unit": 150.0,
+                                "tax_ids": [Command.clear()],
+                                "sale_line_ids": [Command.link(order.order_line.id)],
+                            }
+                        )
+                    ],
+                }
+            )
+        )
+        user = self._branch_user(self.branch, "branch_only_parent_order")
+        self.env.invalidate_all()
+        invoice.with_user(user).with_context(allowed_company_ids=self.branch.ids).action_post()
+        self._assert_cogs(invoice, 400.0)
+
     def test_user_without_access_to_the_parent_posts(self):
         product = self._create_product("average")
         self._receive(product, 100.0)
         order, _delivery = self._sell(product, 4.0)
-        user = new_test_user(
-            self.env,
-            login="branch_only_sale",
-            groups="base.group_user,account.group_account_invoice,stock.group_stock_user",
-            company_id=self.branch.id,
-            company_ids=[Command.set(self.branch.ids)],
-        )
+        user = self._branch_user(self.branch, "branch_only_sale")
 
         self._assert_cogs(self._invoice(order, user=user), 400.0)
         branch = self.branch.with_env(self.env(user=user, context={"allowed_company_ids": self.branch.ids}))
