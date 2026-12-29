@@ -25,7 +25,8 @@ class ProductCategory(models.Model):
     - none: every company values its stock on its own, as in standard Odoo.
     - group_cost: one cost for the whole group, computed on the root with the
       purchases of every company. The branches are valued at standard cost with it;
-      the valuation (periodic or perpetual) and the accounts are their own.
+      the valuation (periodic or perpetual) is copied from the root and can be changed
+      on each branch, and the accounts are their own.
     """
 
     _inherit = "product.category"
@@ -52,8 +53,9 @@ class ProductCategory(models.Model):
             "that sells from another company's warehouse takes the cost of that delivery.\n\n"
             "Unified cost: one cost for the whole group. An average cost on the parent counts "
             "the purchases and the quantities of every company, and transfers inside the group "
-            "do not change it. The branches are valued at that cost, each with its own inventory "
-            "valuation (periodic or perpetual), whether they have a warehouse or not.\n\n"
+            "do not change it. The branches are valued at that cost, whether they have a warehouse "
+            "or not. They take the parent's inventory valuation (periodic or perpetual), which can "
+            "be changed on each branch.\n\n"
             "This field is company-dependent: it is edited on the group's root "
             "company and synced down to its branches, so each company group can "
             "decide independently which categories are shared."
@@ -101,7 +103,9 @@ class ProductCategory(models.Model):
         # propagar la configuración a las branches para mantener coherencia.
         propagate_fields = {"shared_to_branches", "property_cost_method", "property_valuation", "valuation_currency_id"}
         if propagate_fields & vals.keys():
-            self._propagate_valuation_to_branches()
+            self._propagate_valuation_to_branches(
+                copy_valuation=bool({"shared_to_branches", "property_valuation"} & vals.keys())
+            )
         return res
 
     @api.model_create_multi
@@ -115,10 +119,10 @@ class ProductCategory(models.Model):
         # propagar la configuración de valoración a las branches inmediatamente.
         for categ, vals in zip(categs, vals_list):
             if vals.get("shared_to_branches", "none") != "none":
-                categ._propagate_valuation_to_branches()
+                categ._propagate_valuation_to_branches(copy_valuation=True)
         return categs
 
-    def _propagate_valuation_to_branches(self):
+    def _propagate_valuation_to_branches(self, branches=None, copy_valuation=False):
         """
         Sincroniza desde la compañía raíz (padre) hacia todas sus branches:
 
@@ -127,8 +131,9 @@ class ProductCategory(models.Model):
           quedan en espejo; así cualquier lectura del flag en contexto de branch
           (stock_move, account_move_line, etc.) es coherente con la raíz.
         - group_cost: la branch queda en costo estándar, sea cual sea el método
-          de la raíz, y toma el costo del grupo. La valuación y las cuentas
-          siguen siendo las de cada branch.
+          de la raíz, y toma el costo del grupo. Las cuentas siguen siendo las de
+          cada branch. La valuación se copia solo con ``copy_valuation``, para no
+          pisar la que se haya cambiado en una branch.
         - none: la branch gestiona su propia configuración.
 
         Solo propaga si el método se ejecuta en contexto de la compañía RAÍZ.
@@ -143,7 +148,8 @@ class ProductCategory(models.Model):
 
         # Every branch of the group, not only the ones selected in the company switcher:
         # _sync_shared_cost_to_branches copies the root's cost to all of them.
-        branches = root_company._get_cost_group() - root_company
+        if branches is None:
+            branches = root_company._get_cost_group() - root_company
         if not branches:
             return
 
@@ -154,6 +160,8 @@ class ProductCategory(models.Model):
             values = {"shared_to_branches": shared}
             if shared == "group_cost":
                 values["property_cost_method"] = "standard"
+                if copy_valuation:
+                    values["property_valuation"] = root_categ.property_valuation or root_company.inventory_valuation
                 if "valuation_currency_id" in categ._fields:
                     values["valuation_currency_id"] = root_categ.valuation_currency_id.id
 

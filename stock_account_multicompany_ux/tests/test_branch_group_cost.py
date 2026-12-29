@@ -1,3 +1,5 @@
+import itertools
+
 from odoo import Command, fields
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
@@ -75,7 +77,7 @@ class TestBranchGroupCost(TransactionCase):
             self.product.with_company(self.branch).standard_price,
         )
 
-    def test_branch_costing_is_standard_with_its_own_valuation(self):
+    def test_branch_costing_is_standard_and_copies_the_valuation(self):
         branch_categ = self.categ.with_company(self.branch)
         self.assertEqual(branch_categ.shared_to_branches, "group_cost")
         self.assertEqual(branch_categ.property_cost_method, "standard")
@@ -83,15 +85,35 @@ class TestBranchGroupCost(TransactionCase):
         self.assertTrue(branch_categ.is_valuation_shared_from_parent)
         with self.assertRaisesRegex(UserError, "Parent Co PC132117"):
             branch_categ.property_cost_method = "average"
-        # The valuation and the accounts stay the branch's own.
-        branch_categ.property_valuation = "real_time"
-        branch_categ.property_stock_journal = False
-        self.categ.with_company(self.parent).property_valuation = "periodic"
+        # The valuation follows the parent's changes, and can be changed on the branch.
+        self.assertEqual(branch_categ.property_valuation, "periodic")
+        self.categ.with_company(self.parent).property_valuation = "real_time"
         self.assertEqual(branch_categ.property_valuation, "real_time")
+        branch_categ.property_valuation = "periodic"
 
         # A change on the parent does not reach the branch's costing method.
         self.categ.with_company(self.parent).property_cost_method = "fifo"
         self.assertEqual(branch_categ.property_cost_method, "standard")
+        self.assertEqual(branch_categ.property_valuation, "periodic", "Not reset by another change")
+
+    def test_valuation_is_copied_when_the_cost_becomes_unified(self):
+        categ = self.categ.with_company(self.parent)
+        categ.shared_to_branches = "none"
+        categ.property_valuation = "real_time"
+        self.assertEqual(categ.with_company(self.branch).property_valuation, "periodic")
+        categ.shared_to_branches = "group_cost"
+        self.assertEqual(categ.with_company(self.branch).property_valuation, "real_time")
+
+    def test_new_branch_takes_the_unified_cost(self):
+        self.categ.with_company(self.parent).property_valuation = "real_time"
+        self._receive(self.parent, self.parent_warehouse, 10, 100.0)
+        new = self.env["res.company"].create({"name": "New Branch PC132117", "parent_id": self.parent.id})
+        categ = self.categ.with_company(new)
+        self.assertEqual(
+            (categ.shared_to_branches, categ.property_cost_method, categ.property_valuation),
+            ("group_cost", "standard", "real_time"),
+        )
+        self.assertEqual(self.product.with_company(new).standard_price, 100.0)
 
     def _move(self, company, source, dest, quantity, unit_cost=None, **vals):
         move = (
@@ -218,6 +240,63 @@ class TestBranchGroupCost(TransactionCase):
         )
         self.assertEqual(self._costs(), (100.0, 100.0))
 
+    def test_location_decides_with_a_contact_of_a_company(self):
+        """Delivered to the customers location it is a sale; through transit, a transfer."""
+        for contact_type, location, expected in (
+            ("contact", self.customer_location, 130.0),
+            ("delivery", self.customer_location, 130.0),
+            ("contact", self.transit_location, 120.0),
+            ("delivery", self.transit_location, 120.0),
+        ):
+            with self.subTest(contact_type=contact_type, location=location.name):
+                self.product = self.product.copy()
+                contact = self.env["res.partner"].create(
+                    {"name": "Contact", "parent_id": self.branch.partner_id.id, "type": contact_type}
+                )
+                self._receive(self.parent, self.parent_warehouse, 10, 100.0)
+                self._move(
+                    self.parent,
+                    self.parent_warehouse.lot_stock_id,
+                    location,
+                    5,
+                    partner_id=contact.id,
+                )
+                self._receive(self.parent, self.parent_warehouse, 5, 160.0)
+                self.assertEqual(self._costs(), (expected, expected))
+
+    def test_manual_transfer_without_partner_does_not_move_the_cost(self):
+        """Both halves loaded by hand through transit, not chained and with no partner."""
+
+        def transfer(company, warehouse, source, dest, with_picking):
+            vals = {}
+            if with_picking:
+                picking = (
+                    self.env["stock.picking"]
+                    .with_company(company)
+                    .create(
+                        {
+                            "picking_type_id": warehouse.int_type_id.id,
+                            "location_id": source.id,
+                            "location_dest_id": dest.id,
+                        }
+                    )
+                )
+                self.assertFalse(picking.partner_id)
+                vals["picking_id"] = picking.id
+            self._move(company, source, dest, 5, **vals)
+
+        parent_stock = self.parent_warehouse.lot_stock_id
+        branch_stock = self.branch_warehouse.lot_stock_id
+        for with_picking in (True, False):
+            with self.subTest(with_picking=with_picking):
+                self.product = self.product.copy()
+                self._receive(self.parent, self.parent_warehouse, 10, 100.0)
+                transfer(self.parent, self.parent_warehouse, parent_stock, self.transit_location, with_picking)
+                self._receive(self.parent, self.parent_warehouse, 5, 160.0)
+                self.assertEqual(self._costs(), (120.0, 120.0))
+                transfer(self.branch, self.branch_warehouse, self.transit_location, branch_stock, with_picking)
+                self.assertEqual(self._costs(), (120.0, 120.0))
+
     def test_returned_transfer_does_not_move_the_cost(self):
         """Criterion 5: sending back a transfer keeps the cost, also after a later purchase."""
         self._receive(self.parent, self.parent_warehouse, 10, 100.0)
@@ -277,6 +356,24 @@ class TestBranchGroupCost(TransactionCase):
         # (2000 + 2000) / 20, over the 15 units left.
         self.assertEqual(self._costs(), (200.0, 200.0))
         self.assertEqual(sale.value, -1000.0)
+
+    def test_correcting_a_receipt_from_any_active_company(self):
+        """The sale is repriced whoever bought, whoever sold and whatever company is active."""
+        warehouses = {self.parent: self.parent_warehouse, self.branch: self.branch_warehouse}
+        for buyer, seller, active in itertools.product(warehouses, repeat=3):
+            with self.subTest(buyer=buyer.name, seller=seller.name, active=active.name):
+                self.product = self.product.copy()
+                receipt = self._receive(buyer, warehouses[buyer], 10, 150.0)
+                if seller != buyer:
+                    _sent, arrival = self._send(buyer, warehouses[buyer], seller, warehouses[seller], 5)
+                    self._done(arrival)
+                sale = self._move(seller, warehouses[seller].lot_stock_id, self.customer_location, 5)
+                self.assertEqual(sale.value, -750.0)
+
+                receipt.with_company(active).value_manual = 2000.0
+
+                self.assertEqual(self._costs(), (200.0, 200.0))
+                self.assertEqual(sale.value, -1000.0)
 
     def test_average_of_several_products_in_one_receipt(self):
         """Each product of a receipt keeps its own average over the group."""

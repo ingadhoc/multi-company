@@ -36,8 +36,8 @@ Features
     Transfers inside the group (chained moves, sales and purchases between its
     companies, and their returns) are left out: they do not change the cost, and the
     units in transit still count. The branches are valued at standard cost with the
-    group's cost, each with its own inventory valuation (periodic or perpetual), and
-    keep no cost history: a valuation at a date takes the group's cost at that date
+    group's cost and take the parent's inventory valuation (periodic or perpetual),
+    which can be changed on each branch. They keep no cost history: a valuation at a date takes the group's cost at that date
     from the parent. Branches with and without a warehouse can be in the same group.
 
   The upgrade from 19.0 turns "Parent's cost, stock on the branches" into "Unified
@@ -47,14 +47,16 @@ Features
   costing method nor the cost of its products. To configure a branch on its own, set
   the field to "Not shared" on the parent company.
 
-- **Same Legal Entity as the Parent** (``res.company``): marks a branch that is the
-  same legal entity as its parent company. It is suggested from the tax ID (empty, or
-  the parent's one).
+- **Count Cost of Goods Sold on the Company that Delivers** (``res.company``): for a
+  branch that is the same business as its parent company, for example one that only
+  invoices. It is suggested from the tax ID (empty, or the parent's one). Changing it on a
+  branch with invoices shows a warning: the next closing also adjusts the previous ones.
 
 - **Accounting value on the company that delivered**
   (``res.company.get_inventory_accounting_value``): when a company invoices what another
-  one delivered, and both are the same legal entity, the inventory valuation and its
-  closing count that cost of goods sold on the company that delivered. It is decided
+  one delivered, and both have the option above, the inventory valuation and its
+  closing count that cost of goods sold on the company that delivered. A vendor bill
+  counts in the same way on the company that received the goods. It is decided
   sale by sale, and a line delivered from several companies is split by the value each
   one delivered. Invoices without a sales order, and point of sale orders, are not
   covered: their cost stays on the company that invoices.
@@ -96,7 +98,7 @@ Configuration
    Categories** and edit the category you want to share.
 #. In the *Accounting* tab, set **Shared Stock Valuation to Branches**.
 #. Save. The option reaches every branch of the group.
-#. On each branch, review **Same Legal Entity as the Parent**
+#. On each branch, review **Count Cost of Goods Sold on the Company that Delivers**
    (**Settings → Users & Companies → Companies**).
 
 .. note::

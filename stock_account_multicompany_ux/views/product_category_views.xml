@@ -17,9 +17,10 @@
                     colspan="2"
                     invisible="not is_valuation_shared_from_parent"
                 >
-                    The parent company sets this valuation for its branches. To configure
-                    this branch on its own, set "Shared Stock Valuation to Branches" to
-                    "Not shared" on the parent company.
+                    The parent company sets the cost and the costing method for its branches.
+                    The inventory valuation is copied from the parent company and can be changed
+                    here. To configure this branch on its own, set "Shared Stock Valuation to
+                    Branches" to "Not shared" on the parent company.
                 </div>
                 <field
                     name="shared_to_branches"
@@ -37,7 +38,8 @@
                 >
                     One cost for the whole group: an average cost here counts the purchases and
                     the quantities of every company, and transfers inside the group do not change
-                    it. The branches are valued at this cost.
+                    it. The branches are valued at this cost and take this inventory valuation,
+                    which can be changed on each branch.
                 </div>
             </xpath>
         </field>

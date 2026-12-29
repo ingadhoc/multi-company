@@ -12,8 +12,8 @@ def migrate(cr, version):
     - 'parent_cost' becomes 'group_cost', and the copies of the root's cost history are
       removed from its branches: they read it from the root.
     - 'parent_stock' becomes 'none': Odoo already takes the cost of the delivery. Its
-      branches are marked as the same legal entity as the root, so the valuation keeps
-      counting their cost of goods sold on the company that delivered.
+      branches are marked so the valuation keeps counting their cost of goods sold on the
+      company that delivered.
     """
     cr.execute("SELECT id, split_part(parent_path, '/', 1)::int FROM res_company")
     root_by_company = dict(cr.fetchall())
@@ -53,15 +53,17 @@ def migrate(cr, version):
             _logger.info("Category %s: %s cost history copies removed from the branches", categ_id, cr.rowcount)
 
     # Created here so the ORM does not suggest a value for the branches that exist.
-    if not column_exists(cr, "res_company", "is_same_legal_entity"):
-        cr.execute("ALTER TABLE res_company ADD COLUMN is_same_legal_entity boolean")
+    if not column_exists(cr, "res_company", "cogs_on_delivering_company"):
+        cr.execute("ALTER TABLE res_company ADD COLUMN cogs_on_delivering_company boolean")
     cr.execute(
         """
         UPDATE res_company
-           SET is_same_legal_entity = parent_id IS NOT NULL
+           SET cogs_on_delivering_company = parent_id IS NOT NULL
                                       AND split_part(parent_path, '/', 1)::int = ANY(%s)
-         WHERE is_same_legal_entity IS NULL
+         WHERE cogs_on_delivering_company IS NULL
         """,
         [list(parent_stock_roots)],
     )
-    _logger.info("Branches marked as the same legal entity, by root company: %s", sorted(parent_stock_roots))
+    _logger.info(
+        "Branches that count the cost on the company that delivers, by root company: %s", sorted(parent_stock_roots)
+    )

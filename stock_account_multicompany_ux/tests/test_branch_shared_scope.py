@@ -88,20 +88,20 @@ class TestBranchSharedScope(TransactionCase):
         product.standard_price = 120.0
         self.assertEqual(branch_product.standard_price, 120.0)
 
-    def test_same_legal_entity_suggested_from_the_tax_id(self):
+    def test_cogs_on_delivering_company_suggested_from_the_tax_id(self):
         Company = self.env["res.company"]
         same = Company.create({"name": "Same VAT", "parent_id": self.parent.id, "vat": "VAT-PARENT"})
         other = Company.create({"name": "Other VAT", "parent_id": self.parent.id, "vat": "VAT-OTHER"})
 
-        self.assertFalse(self.parent.is_same_legal_entity)
-        self.assertTrue(self.branch.is_same_legal_entity, "No tax ID of its own")
-        self.assertTrue(same.is_same_legal_entity)
-        self.assertFalse(other.is_same_legal_entity)
+        self.assertFalse(self.parent.cogs_on_delivering_company)
+        self.assertTrue(self.branch.cogs_on_delivering_company, "No tax ID of its own")
+        self.assertTrue(same.cogs_on_delivering_company)
+        self.assertFalse(other.cogs_on_delivering_company)
 
         # A later change of the tax ID does not move the valuation on its own...
         self.branch.vat = "VAT-OTHER"
-        self.assertTrue(self.branch.is_same_legal_entity)
+        self.assertTrue(self.branch.cogs_on_delivering_company)
         # ... but the form suggests the new value.
         with Form(same) as form:
             form.vat = "VAT-OTHER"
-            self.assertFalse(form.is_same_legal_entity)
+            self.assertFalse(form.cogs_on_delivering_company)

@@ -286,11 +286,11 @@ class TestBranchCogsSale(TransactionCase):
         self._invoice(self._sell(product, 4.0)[0])
         self._invoice(self._sell(product, 1.0, warehouse=self.store_warehouse)[0])
 
-        # The store is another legal entity: what it delivered stays as a debt of the branch.
-        self.store.is_same_legal_entity = False
+        # The store has its own tax ID: what it delivered stays on the branch.
+        self.store.cogs_on_delivering_company = False
         self.assertEqual(self._accounting_values(), (-400.0, 0.0, -200.0))
 
-        self.branch.is_same_legal_entity = False
+        self.branch.cogs_on_delivering_company = False
         self.assertEqual(self._accounting_values(), (0.0, 0.0, -600.0))
 
     def test_line_delivered_from_two_companies(self):
@@ -321,3 +321,98 @@ class TestBranchCogsSale(TransactionCase):
         self._assert_cogs(self._invoice(order), 400.0)
 
         self.assertEqual(self._accounting_values(), (-200.0, -200.0, 0.0))
+
+    def _buy(self, product, cost, quantity=10.0):
+        """Purchase order received on the parent and billed on the branch."""
+        order = (
+            self.env["purchase.order"]
+            .with_company(self.parent)
+            .create(
+                {
+                    "partner_id": self.partner.id,
+                    "company_id": self.parent.id,
+                    "picking_type_id": self.warehouse.in_type_id.id,
+                    "order_line": [
+                        Command.create(
+                            {
+                                "product_id": product.id,
+                                "product_qty": quantity,
+                                "price_unit": cost,
+                                "tax_ids": [Command.clear()],
+                            }
+                        )
+                    ],
+                }
+            )
+        )
+        order.button_confirm()
+        self._set_done(order.order_line.move_ids, quantity)
+        return order
+
+    def _bill(self, order, cost, quantity=10.0, move_type="in_invoice"):
+        line = order.order_line
+        bill = (
+            self.env["account.move"]
+            .with_company(self.branch)
+            .create(
+                {
+                    "move_type": move_type,
+                    "company_id": self.branch.id,
+                    "journal_id": self.purchase_journal.id,
+                    "partner_id": self.partner.id,
+                    "invoice_date": "2026-01-15",
+                    "date": "2026-01-15",
+                    "invoice_line_ids": [
+                        Command.create(
+                            {
+                                "product_id": line.product_id.id,
+                                "purchase_line_id": line.id,
+                                "quantity": quantity,
+                                "price_unit": cost,
+                                "tax_ids": [Command.clear()],
+                            }
+                        )
+                    ],
+                }
+            )
+        )
+        bill.action_post()
+        return bill
+
+    def test_bill_counts_on_the_company_that_received(self):
+        if "purchase_line_id" not in self.env["stock.move"]._fields:
+            self.skipTest("purchase_stock is not installed")
+        self.purchase_journal = self.env["account.journal"].create(
+            {"name": "Purchases", "code": "PUSAL", "type": "purchase", "company_id": self.parent.id}
+        )
+        payable = self._create_account("APSALE", "Payable", "liability_payable")
+        for company in self.companies:
+            self.partner.with_company(company).property_account_payable_id = payable
+        product = self._create_product("fifo")
+        order = self._buy(product, 100.0)
+        bill = self._bill(order, 100.0)
+        self.assertEqual(bill.invoice_line_ids.account_id, self.valuation)
+        self.assertEqual(self._accounting_values(), (1000.0, 0.0, 0.0))
+
+        self._invoice(self._sell(product, 4.0)[0])
+        self.assertEqual(self._accounting_values(), (600.0, 0.0, 0.0))
+        self.assertEqual(self.parent.get_inventory_value().get(self.valuation), 600.0)
+
+        self._bill(order, 100.0, quantity=2.0, move_type="in_refund")
+        self.assertEqual(self._accounting_values(), (400.0, 0.0, 0.0))
+        self.assertEqual(self._accounting_values(at_date="2026-01-14"), (0.0, 0.0, 0.0))
+
+        self.branch.cogs_on_delivering_company = False
+        self.assertEqual(self._accounting_values(), (0.0, 0.0, 400.0))
+
+    def test_warning_when_the_branch_has_invoices(self):
+        def onchange(company):
+            values = {"cogs_on_delivering_company": not company.cogs_on_delivering_company}
+            return company.onchange(values, list(values), {"cogs_on_delivering_company": {}}).get("warning")
+
+        self.assertFalse(onchange(self.branch))
+        product = self._create_product("average")
+        self._receive(product, 100.0)
+        self._invoice(self._sell(product, 1.0)[0])
+        self.assertIn("next closing", onchange(self.branch)["message"])
+        self.assertFalse(onchange(self.store))

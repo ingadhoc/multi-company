@@ -36,8 +36,8 @@ class StockMove(models.Model):
     def _set_value(self, recompute_date=None, skip_check=False):
         """A group_cost receipt whose units another company of the group already sold.
 
-        The core only looks for later deliveries of the receipt's own company: when they
-        are on another company of the group, the root replays the group's average.
+        The core only looks for later deliveries of the receipt's own company, and replays
+        them on the active one: the root replays the group's average.
         """
         res = super()._set_value(recompute_date=recompute_date, skip_check=skip_check)
         if skip_check:
@@ -54,8 +54,9 @@ class StockMove(models.Model):
                 & ~self._get_intra_group_domain(group.ids),
                 ["company_id"],
             )
-            # Deliveries of the receipt's own company: the core already replays them.
-            if later_outs and not (later_outs.company_id & moves.company_id):
+            # Also with deliveries of the receipt's own company: the core replays them on the
+            # active company, which may not be the root.
+            if later_outs:
                 products = moves.product_id.sudo().with_company(root)
                 res |= products._correct_inventory_valuation(from_date)
         return res
@@ -78,9 +79,17 @@ class StockMove(models.Model):
         """Moves between companies of the group: transfers, sales and purchases between them.
 
         A move belongs to one company and is chained to, or done with the partner of,
-        another company of the group; or it returns one of those.
+        another company of the group; or it goes through the inter-company transit with no
+        partner; or it returns one of those. With a contact of a company the location
+        decides: through the inter-company transit it is a transfer, otherwise a sale.
         """
         companies = self.env["res.company"].sudo().browse(group_ids)
+        transit = self.env.ref("stock.stock_location_inter_company", raise_if_not_found=False)
+        by_transit = Domain.FALSE
+        if transit:
+            by_transit = Domain("location_id", "child_of", transit.id) | Domain(
+                "location_dest_id", "child_of", transit.id
+            )
         parts = []
         for company in companies:
             others = companies - company
@@ -93,10 +102,22 @@ class StockMove(models.Model):
                     [
                         Domain("move_orig_ids", "any", [("company_id", "in", others.ids)]),
                         Domain("move_dest_ids", "any", [("company_id", "in", others.ids)]),
-                        Domain("partner_id.commercial_partner_id", "in", partner_ids),
-                        Domain("picking_id.partner_id.commercial_partner_id", "in", partner_ids),
+                        Domain("partner_id", "in", partner_ids),
+                        Domain("picking_id.partner_id", "in", partner_ids),
+                        by_transit
+                        & (
+                            Domain("partner_id.commercial_partner_id", "in", partner_ids)
+                            | Domain("picking_id.partner_id.commercial_partner_id", "in", partner_ids)
+                        ),
                     ]
                 )
             )
         intra = Domain.OR(parts)
+        if parts:
+            intra |= (
+                Domain("company_id", "in", companies.ids)
+                & Domain("partner_id", "=", False)
+                & (Domain("picking_id", "=", False) | Domain("picking_id.partner_id", "=", False))
+                & by_transit
+            )
         return intra | Domain("origin_returned_move_id", "any", intra)

@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <record id="view_company_form_same_legal_entity" model="ir.ui.view">
-        <field name="name">res.company.form.same.legal.entity</field>
+    <record id="view_company_form_cogs_on_delivering_company" model="ir.ui.view">
+        <field name="name">res.company.form.cogs.on.delivering.company</field>
         <field name="model">res.company</field>
         <field name="inherit_id" ref="base.view_company_form"/>
         <field name="arch" type="xml">
             <field name="parent_id" position="after">
-                <field name="is_same_legal_entity" invisible="not parent_id"/>
+                <field name="cogs_on_delivering_company" invisible="not parent_id"/>
             </field>
         </field>
     </record>
