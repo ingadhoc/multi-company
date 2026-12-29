@@ -319,6 +319,22 @@ class TestBranchCogsSale(TransactionCase):
         invoice.with_user(user).with_context(allowed_company_ids=self.branch.ids).action_post()
         self._assert_cogs(invoice, 400.0)
 
+    def test_deliveries_already_read_by_the_user(self):
+        """Other modules read the deliveries before posting: the user sees none, and that result
+        must not be the one the cost is taken from."""
+        for fname in ("cogs_move_ids", "sale_line_ids.move_ids"):
+            with self.subTest(fname):
+                product = self._create_product("average")
+                self._receive(product, 100.0)
+                invoice = self._sell(product, 4.0)[0]._create_invoices()
+                invoice.invoice_date = "2026-01-15"
+                user = self._branch_user(self.branch, "branch_cache_%s" % fname[:4])
+                self.env.invalidate_all()
+                invoice = invoice.with_user(user).with_context(allowed_company_ids=self.branch.ids)
+                self.assertFalse(invoice.invoice_line_ids.mapped(fname))
+                invoice.action_post()
+                self._assert_cogs(invoice, 400.0)
+
     def test_user_without_access_to_the_parent_posts(self):
         product = self._create_product("average")
         self._receive(product, 100.0)
