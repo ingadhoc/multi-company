@@ -36,7 +36,7 @@
                     colspan="2"
                     invisible="shared_to_branches != 'group_cost' or is_branch_company"
                 >
-                    One cost for the whole group: an average cost here counts the purchases and
+                    One cost for the whole group: an average or FIFO cost here counts the purchases and
                     the quantities of every company, and transfers inside the group do not change
                     it. The branches are valued at this cost and take this inventory valuation,
                     which can be changed on each branch.

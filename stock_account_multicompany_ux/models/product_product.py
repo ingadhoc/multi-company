@@ -1,5 +1,8 @@
+from datetime import datetime, timedelta
+
 from odoo import api, fields, models
 from odoo.exceptions import UserError
+from odoo.fields import Domain
 from odoo.tools import float_compare
 
 # Costs a branch copies from the root. The second one comes from
@@ -123,6 +126,22 @@ class ProductProduct(models.Model):
             return self.browse()
         return self._get_group_cost_products().filtered(lambda p: p.cost_method == "average")
 
+    def _get_group_fifo_products(self):
+        """group_cost products with FIFO, on the root company: their stack is the group's."""
+        company = self.env.company
+        if company.parent_id or not company.child_ids:
+            return self.browse()
+        return self._get_group_cost_products().filtered(lambda p: p.cost_method == "fifo")
+
+    def _with_group_cost_context(self):
+        """``self`` on the root company, seeing the moves and the stock of the whole group."""
+        root = self.env.company.root_id
+        return (
+            self.sudo()
+            .with_company(root)
+            .with_context(allowed_company_ids=root.ids, group_cost_company_ids=root._get_cost_group().ids)
+        )
+
     def _get_shared_costs(self):
         """The costs a branch copies from the root, as {field: value}."""
         self.ensure_one()
@@ -151,7 +170,7 @@ class ProductProduct(models.Model):
 
     def _recompute_group_cost(self):
         """Compute the group's cost with the stock of every company, and copy it to the branches."""
-        self._get_group_average_products().sudo()._update_standard_price()
+        (self._get_group_average_products() | self._get_group_fifo_products()).sudo()._update_standard_price()
         self._sync_shared_cost_to_branches()
 
     def _update_standard_price(self, extra_value=None, extra_quantity=None):
@@ -165,12 +184,48 @@ class ProductProduct(models.Model):
             return super(ProductProduct, self - group_products)._update_standard_price(
                 extra_value=extra_value, extra_quantity=extra_quantity
             )
+        fifo_products = self._get_group_fifo_products()
+        if fifo_products:
+            fifo_products._update_group_fifo_price()
+            if self == fifo_products:
+                return None
+            if extra_value is not None and extra_quantity is not None:
+                extra_value = {p: v for p, v in extra_value.items() if p not in fifo_products}
+                extra_quantity = {p: q for p, q in extra_quantity.items() if p not in fifo_products}
+            self -= fifo_products  # noqa: PLW0642
         # The incremental update only knows the root's quantity: recompute them in full.
         group_products = self._get_group_average_products()
         if group_products and extra_value is not None and extra_quantity is not None:
             extra_value = {p: v for p, v in extra_value.items() if p not in group_products}
             extra_quantity = {p: q for p, q in extra_quantity.items() if p not in group_products}
         return super()._update_standard_price(extra_value=extra_value, extra_quantity=extra_quantity)
+
+    def _get_group_outs(self, from_date):
+        """The deliveries of any company of the group since ``from_date``, without transfers."""
+        group_ids = self.env.company._get_cost_group().ids
+        moves = self.env["stock.move"].sudo()
+        return moves.search_fetch(
+            Domain("product_id", "in", self.ids)
+            & Domain("company_id", "in", group_ids)
+            & Domain("is_out", "=", True)
+            & Domain("state", "=", "done")
+            & Domain("date", ">=", from_date)
+            & ~moves._get_intra_group_domain(group_ids),
+            ["company_id", "value"],
+        )
+
+    def _correct_inventory_valuation(self, from_date):
+        """The core only returns the root's deliveries: add the ones of the branches, and
+        update what was produced with them."""
+        group_products = self._get_group_average_products() | self._get_group_fifo_products()
+        if not group_products:
+            return super()._correct_inventory_valuation(from_date)
+        boundary = from_date - timedelta(seconds=1) if from_date != datetime.min else from_date
+        old_values = {move: move.value for move in group_products._get_group_outs(boundary)}
+        res = super()._correct_inventory_valuation(from_date)
+        changed = self.env["stock.move"].sudo().union(*[m for m, value in old_values.items() if m.value != value])
+        changed._set_group_produced_value()
+        return res | changed
 
     def _run_avco(self, at_date=None, lot=None, force_recompute=None, correction=False):
         """On the root, the average of group_cost products is the core's, over the group's moves.
@@ -201,6 +256,74 @@ class ProductProduct(models.Model):
         own_qty = {p.id: p.qty_available for p in own._with_valuation_context()}
         group_values = {pid: price * own_qty.get(pid, 0.0) for pid, price in group_prices.items()}
         return {**prices, **group_prices}, {**values, **group_values}
+
+    def _update_group_fifo_price(self):
+        """The core takes the root's own stock, which may be empty while a branch has some."""
+        products = self._with_group_cost_context()
+        prices = products._run_fifo()[0]
+        for product in products:
+            price = prices[product.id]
+            if product.uom_id.compare(product._with_valuation_context().qty_available, 0) <= 0:
+                last_in = product._get_last_in()
+                price = (last_in and last_in._get_price_unit()) or price
+            self.browse(product.id).sudo().with_context(
+                disable_auto_revaluation=True, mail_notrack=True
+            ).standard_price = price
+
+    def _run_fifo(self, at_date=None, lot=None, correction=False):
+        """On the root, the stack of group_cost products is the one of the whole group.
+
+        As in _run_avco, the value returned is the root's own stock at the group's cost: the
+        units left are worth the same on every company.
+        """
+        group_products = self._get_group_fifo_products()
+        if lot or not group_products or self.env.context.get("group_cost_company_ids"):
+            return super()._run_fifo(at_date=at_date, lot=lot, correction=correction)
+        others = self - group_products
+        prices, values = {}, {}
+        if others:
+            prices, values = super(ProductProduct, others)._run_fifo(at_date=at_date, lot=lot, correction=correction)
+        group_prices, _group_values = super(ProductProduct, group_products._with_group_cost_context())._run_fifo(
+            at_date=at_date, correction=correction
+        )
+        own = group_products.with_context(allowed_company_ids=self.env.company.ids)
+        if at_date:
+            own = own.with_context(to_date=at_date)
+        group_values = {p.id: group_prices[p.id] * p.qty_available for p in own._with_valuation_context()}
+        return {**prices, **group_prices}, {**values, **group_values}
+
+    def _get_fifo_value(self, quantity, lot=None, stack_size_extra_qty=0):
+        # Also used by the invoices and the point of sale when there is no delivery yet.
+        if not lot and not self.env.context.get("group_cost_company_ids") and self._get_group_fifo_products():
+            self = self._with_group_cost_context()  # noqa: PLW0642
+        return super()._get_fifo_value(quantity, lot=lot, stack_size_extra_qty=stack_size_extra_qty)
+
+    def _get_remaining_moves(self):
+        """What is left of each receipt of the group, whatever company received it."""
+        if self.env.context.get("group_cost_company_ids"):
+            return super()._get_remaining_moves()
+        group_products = self.browse(self.sudo().with_company(self.env.company.root_id)._get_group_fifo_products().ids)
+        res = super(ProductProduct, self - group_products)._get_remaining_moves()
+        if group_products:
+            res.update(super(ProductProduct, group_products._with_group_cost_context())._get_remaining_moves())
+        return res
+
+    def _with_valuation_context(self):
+        """The group's stack covers the stock of every company and what travels between them."""
+        group_ids = self.env.context.get("group_cost_company_ids")
+        if not group_ids:
+            return super()._with_valuation_context()
+        locations = (
+            self.env["stock.location"]
+            .sudo()
+            .with_context(active_test=False)
+            .search([("company_id", "in", group_ids), ("usage", "in", ["internal", "transit"])])
+        )
+        transit = self.env.ref("stock.stock_location_inter_company", raise_if_not_found=False)
+        if transit:
+            locations |= transit.sudo()
+        owners = self.env["res.company"].sudo().browse(group_ids).partner_id.ids
+        return self.with_context(location=locations.ids, strict=True, owners=[False, *owners])
 
     def _run_standard(self, at_date=None, lot=None, correction=False):
         """On a branch, group_cost products take the group's cost at the date from the root.

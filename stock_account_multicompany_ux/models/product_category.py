@@ -51,7 +51,7 @@ class ProductCategory(models.Model):
         help=(
             "Not shared: the parent and each branch value their stock on their own. A branch "
             "that sells from another company's warehouse takes the cost of that delivery.\n\n"
-            "Unified cost: one cost for the whole group. An average cost on the parent counts "
+            "Unified cost: one cost for the whole group. An average or FIFO cost on the parent counts "
             "the purchases and the quantities of every company, and transfers inside the group "
             "do not change it. The branches are valued at that cost, whether they have a warehouse "
             "or not. They take the parent's inventory valuation (periodic or perpetual), which can "

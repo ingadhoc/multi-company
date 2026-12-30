@@ -240,6 +240,29 @@ class TestBranchCogsSale(TransactionCase):
 
         self._assert_cogs(self._invoice(order), 600.0)
 
+    def test_unified_fifo_takes_from_the_stack_of_the_group(self):
+        """Parent buys at 100 and a store at 200: the oldest units go first, whoever delivers."""
+        product = self._create_product("fifo", shared="group_cost")
+        self._receive(product, 100.0)
+        self._receive(product, 200.0, warehouse=self.store_warehouse)
+
+        from_parent, _delivery = self._sell(product, 4.0)
+        self._assert_cogs(self._invoice(from_parent), 400.0)
+        with self.subTest("6 at 100 and 2 at 200"):
+            from_store, _delivery = self._sell(product, 8.0, warehouse=self.store_warehouse)
+            self._assert_cogs(self._invoice(from_store), 1000.0)
+        with self.subTest("invoiced before the delivery"):
+            order, delivery = self._sell(product, 3.0, delivered=0)
+            invoice = self._invoice(order)
+            self._set_done(delivery, 3.0)
+            self._assert_cogs(invoice, 600.0)
+        # What is left on each company, at 200.
+        values = [
+            product.with_company(company).with_context(allowed_company_ids=company.ids).total_value
+            for company in self.companies
+        ]
+        self.assertEqual(values, [600.0, 400.0, 0.0])
+
     def test_unified_cost_invoiced_before_the_delivery(self):
         """With nothing delivered the branch takes the group's cost."""
         product = self._create_product("average", shared="group_cost")

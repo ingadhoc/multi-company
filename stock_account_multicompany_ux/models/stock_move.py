@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from odoo import models
 from odoo.fields import Domain
 
@@ -37,33 +39,25 @@ class StockMove(models.Model):
         """A group_cost receipt whose units another company of the group already sold.
 
         The core only looks for later deliveries of the receipt's own company, and replays
-        them on the active one: the root replays the group's average.
+        them on the active one: the root replays the group's average. With FIFO every
+        delivery takes from the group's stack, so it is replayed too.
         """
         res = super()._set_value(recompute_date=recompute_date, skip_check=skip_check)
         if skip_check:
             return res
-        for root, moves in self._get_group_cost_in_moves().items():
-            group = root._get_cost_group()
+        for (root, cost_method), moves in self._get_group_cost_moves().items():
             from_date = min([recompute_date, *moves.mapped("date")] if recompute_date else moves.mapped("date"))
-            later_outs = self.sudo().search_fetch(
-                Domain("product_id", "in", moves.product_id.ids)
-                & Domain("company_id", "in", group.ids)
-                & Domain("is_out", "=", True)
-                & Domain("state", "=", "done")
-                & Domain("date", ">=", from_date)
-                & ~self._get_intra_group_domain(group.ids),
-                ["company_id", "value"],
-            )
+            if cost_method == "fifo":
+                moves._set_intra_group_fifo_value(root, at_move_date=bool(recompute_date))
+                from_date = moves._get_group_fifo_replay_date(root, from_date)
+            products = moves.product_id.sudo().with_company(root)
             # Also with deliveries of the receipt's own company: the core replays them on the
             # active company, which may not be the root.
-            if later_outs:
-                products = moves.product_id.sudo().with_company(root)
-                old_values = {move: move.value for move in later_outs}
-                products._correct_inventory_valuation(from_date)
-                # The core only returns the root's moves.
-                changed = later_outs.filtered(lambda move, old=old_values: move.value != old[move])
-                changed._set_group_produced_value()
-                res |= changed
+            if products._get_group_outs(from_date):
+                res |= products._correct_inventory_valuation(from_date)
+            if cost_method == "fifo":
+                # A delivery of a branch, on standard cost, does not update the cost.
+                products._update_standard_price()
         return res
 
     def _set_group_produced_value(self):
@@ -88,18 +82,46 @@ class StockMove(models.Model):
             return self.sudo().with_company(root)._get_value_from_production(quantity)
         return super()._get_value_from_production(quantity)
 
-    def _get_group_cost_in_moves(self):
-        """Done receipts of group_cost products valued by average, by root company."""
+    def _set_intra_group_fifo_value(self, root, at_move_date=False):
+        """A transfer inside the group takes nothing from the stack: it goes out at the
+        group's cost, not at the one of the oldest units."""
+        group_ids = root._get_cost_group().ids
+        transfers = self.sudo().search(
+            Domain("id", "in", self.filtered("is_out").ids) & self._get_intra_group_domain(group_ids)
+        )
+        for move in transfers:
+            product = move.product_id.with_company(root)
+            price = product._run_fifo(at_date=move.date)[0][product.id] if at_move_date else product.standard_price
+            value = -price * move._get_valued_qty()
+            if move.value != value:
+                move.value = value
+                move._update_accounting_entries()
+
+    def _get_group_fifo_replay_date(self, root, from_date):
+        """A receipt also gives its cost to the units any company sold without stock before it."""
+        boundary = from_date - timedelta(seconds=1)
+        for product in self.filtered("is_in").product_id.with_company(root)._with_group_cost_context():
+            stack = product._get_fifo_stack(at_date=boundary, allow_negative=True)[0]
+            from_date = min([from_date, *(move.date for move in stack if move.is_out)])
+        return from_date
+
+    def _get_group_cost_moves(self):
+        """Done moves that change the group's cost, by root company and costing method: the
+        receipts with average cost, and also the deliveries with FIFO."""
         by_root = {}
-        for move in self.filtered(lambda m: m.is_in and m.state == "done" and not m.product_id.lot_valuated):
+        for move in self.filtered(
+            lambda m: (m.is_in or m.is_out) and m.state == "done" and not m.product_id.lot_valuated
+        ):
             root = move.company_id.root_id
             if root == move.company_id and not root.child_ids:
                 continue
             product = move.product_id.with_company(root)
-            if product.categ_id._get_shared_valuation(root) != "group_cost" or product.cost_method != "average":
+            if product.categ_id._get_shared_valuation(root) != "group_cost":
                 continue
-            by_root.setdefault(root, self.browse())
-            by_root[root] |= move
+            if product.cost_method != "fifo" and not (product.cost_method == "average" and move.is_in):
+                continue
+            by_root.setdefault((root, product.cost_method), self.browse())
+            by_root[root, product.cost_method] |= move
         return by_root
 
     def _get_intra_group_domain(self, group_ids):

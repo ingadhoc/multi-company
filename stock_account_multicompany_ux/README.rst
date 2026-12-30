@@ -39,6 +39,10 @@ Features
     group's cost and take the parent's inventory valuation (periodic or perpetual),
     which can be changed on each branch. They keep no cost history: a valuation at a date takes the group's cost at that date
     from the parent. Branches with and without a warehouse can be in the same group.
+    With FIFO there is one stack for the group: a sale of any company takes its oldest
+    units, transfers go out at the group's cost, and the units left are worth the same on
+    every company, so the closing adjusts between them as with the average cost. Lot
+    valuation is not covered.
 
   The upgrade from 19.0 turns "Parent's cost, stock on the branches" into "Unified
   cost", and "Stock on the parent" into "Not shared".
