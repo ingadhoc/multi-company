@@ -1,200 +1,172 @@
+from datetime import timedelta
+
 from odoo import models
+from odoo.fields import Domain
 
 
 class StockMove(models.Model):
     _inherit = "stock.move"
 
-    def _get_cogs_price_unit(self, quantity=0):
+    def _search(self, domain, offset=0, limit=None, order=None, **kwargs):
+        """While the root computes a group_cost average, its moves are the group's.
+
+        The core's average searches ('company_id', '=', root): it becomes the group,
+        without the transfers inside it. Other searches are left as they are.
         """
-        Override: calcula el precio unitario de COGS usando la valoración de la
-        compañía padre cuando el movimiento pertenece a una branch con categoría
-        de producto marcada como 'shared_to_branches'.
+        group_ids = self.env.context.get("group_cost_company_ids")
+        if group_ids:
+            root_id = self.env.company.id
+            widened = False
 
-        Cuando una sucursal factura un producto compartido, el costo debe reflejar
-        el inventario real de la compañía padre, no el de la branch (que no posee
-        stock físico propio para esos productos).
+            def widen(condition):
+                nonlocal widened
+                value = condition.value
+                if condition.field_expr == "company_id" and (
+                    (condition.operator == "=" and value == root_id)
+                    or (condition.operator == "in" and list(value) == [root_id])
+                ):
+                    widened = True
+                    return Domain("company_id", "in", group_ids)
+                return condition
 
-        La diferencia entre el costo del padre y el de la branch (si existe) NO se
-        registra acá: la calcula y asienta account_move._stock_account_prepare_
-        realtime_out_lines_vals llamando a _get_inventory_cost_difference, para
-        evitar depender de side-effects de contexto entre llamadas.
+            self = self.with_context(group_cost_company_ids=None)  # noqa: PLW0642
+            new_domain = Domain(domain).map_conditions(widen)
+            if widened:
+                domain = new_domain & ~self._get_intra_group_domain(group_ids)
+        return super()._search(domain, offset=offset, limit=limit, order=order, **kwargs)
 
-        :param quantity: cantidad en UOM del producto para calcular el costo total
-        :return: precio unitario COGS en la moneda de la compañía
+    def _set_value(self, recompute_date=None, skip_check=False):
+        """A group_cost receipt whose units another company of the group already sold.
+
+        The core only looks for later deliveries of the receipt's own company, and replays
+        them on the active one: the root replays the group's average. With FIFO every
+        delivery takes from the group's stack, so it is replayed too.
         """
-        if len(self.product_id) > 1:
-            # Recordset con múltiples productos: no se puede calcular un único precio
-            return 0
+        res = super()._set_value(recompute_date=recompute_date, skip_check=skip_check)
+        if skip_check:
+            return res
+        for (root, cost_method), moves in self._get_group_cost_moves().items():
+            from_date = min([recompute_date, *moves.mapped("date")] if recompute_date else moves.mapped("date"))
+            if cost_method == "fifo":
+                moves._set_intra_group_fifo_value(root, at_move_date=bool(recompute_date))
+                from_date = moves._get_group_fifo_replay_date(root, from_date)
+            products = moves.product_id.sudo().with_company(root)
+            # Also with deliveries of the receipt's own company: the core replays them on the
+            # active company, which may not be the root.
+            if products._get_group_outs(from_date):
+                res |= products._correct_inventory_valuation(from_date)
+            if cost_method == "fifo":
+                # A delivery of a branch, on standard cost, does not update the cost.
+                products._update_standard_price()
+        return res
 
-        # La branch es la compañía de la factura, propagada por _get_cogs_value
-        # vía contexto (puede no coincidir con la compañía de los moves).
-        branch_context = self.env.context.get("branch_company")
-        branch_company = self.env["res.company"].browse(branch_context) if branch_context else False
-        if not branch_company:
-            return super()._get_cogs_price_unit(quantity)
+    def _set_group_produced_value(self):
+        """mrp_account follows a corrected component up to what was produced with it, but not
+        when the active company is a branch, on standard cost."""
+        if "raw_material_production_id" not in self._fields:
+            return
+        productions = self.raw_material_production_id.filtered(lambda production: production.state == "done")
+        produced = productions.move_finished_ids.filtered(lambda move: move.state == "done")
+        if produced:
+            produced._set_value(recompute_date=min(produced.mapped("date")))
 
-        parent_company = branch_company.parent_id
-        # Solo interceptar si hay padre y la categoría tiene 'shared_to_branches'
-        # activo. shared_to_branches es company_dependent: se lee en el contexto del
-        # PADRE (fuente de verdad), no de la branch, donde puede no estar seteado.
-        if not parent_company or self.product_id.categ_id._get_shared_valuation(parent_company) != "parent_stock":
-            return super()._get_cogs_price_unit(quantity)
-
-        move_valued_qty = sum(m._get_valued_qty() for m in self)
-        cogs_qty = quantity or move_valued_qty
-        if not cogs_qty:
-            # Sin cantidad, devolver el precio estándar del padre como referencia
-            return self.product_id.sudo().with_company(parent_company).standard_price
-
-        parent_price_unit, _branch_price_unit = self._get_branch_parent_unit_costs(
-            branch_company, parent_company, quantity
-        )
-        # El COGS de la branch siempre se valúa al costo del PADRE.
-        return parent_price_unit
-
-    def _get_branch_parent_unit_costs(self, branch_company, parent_company, quantity=0):
-        """
-        Calcula el costo unitario del producto de estos moves desde la perspectiva
-        del PADRE y de la BRANCH. Usado tanto para el COGS (toma el del padre) como
-        para detectar la diferencia padre/branch a asentar.
-
-        Asume un único producto en el recordset (el caller lo garantiza).
-
-        :return: tupla (parent_price_unit, branch_price_unit) en moneda de compañía
-        """
-        move_valued_qty = sum(m._get_valued_qty() for m in self)
-        cogs_qty = quantity or move_valued_qty
-
-        product_parent = self.product_id.sudo().with_company(parent_company)
-        product_branch = self.product_id.with_company(branch_company)
-
-        # --- Costo unitario desde la perspectiva del PADRE ---
-        if product_parent.cost_method == "fifo" or (
-            product_parent.lot_valuated and product_parent.cost_method == "average"
+    def _get_value_from_production(self, quantity):
+        """mrp_account values what is produced only with average cost or FIFO: a branch is on
+        standard cost, so the root's method decides."""
+        company, root = self.company_id, self.company_id.root_id
+        if (
+            company != root
+            and self.env.company != root
+            and self.product_id.categ_id._get_shared_valuation(root) == "group_cost"
         ):
-            # FIFO o Average con lotes: buscar movimientos equivalentes en el padre
-            # para calcular el costo ponderado por cantidad.
-            # Start as sudo: the union keeps the env of the left recordset.
-            parent_moves = self.env["stock.move"].sudo()
-            for move in self:
-                parent_moves |= move._get_parent_company_moves(parent_company)
+            return self.sudo().with_company(root)._get_value_from_production(quantity)
+        return super()._get_value_from_production(quantity)
 
-            if parent_moves:
-                parent_total_qty = sum(m._get_valued_qty() for m in parent_moves)
-                if parent_total_qty:
-                    parent_price_unit = sum(parent_moves.mapped("value")) / parent_total_qty
-                else:
-                    parent_price_unit = product_parent.standard_price
-            else:
-                parent_price_unit = product_parent.standard_price
-        else:
-            # Standard o Average sin lotes: precio estándar vigente del padre
-            parent_price_unit = product_parent.standard_price
-
-        # --- Costo unitario desde la perspectiva de la BRANCH ---
-        if product_branch.cost_method == "fifo" or (
-            product_branch.lot_valuated and product_branch.cost_method == "average"
-        ):
-            # FIFO/Average con lotes: valor acumulado de los moves de la branch
-            branch_price_unit = sum(self.mapped("value")) / cogs_qty if cogs_qty else product_branch.standard_price
-        else:
-            branch_price_unit = product_branch.standard_price
-
-        return parent_price_unit, branch_price_unit
-
-    def _get_inventory_cost_difference(self, branch_company, parent_company, quantity=0):
-        """
-        Diferencia total (costo padre - costo branch) * cantidad valorada, en
-        moneda de compañía, para los moves de este recordset. Positiva cuando el
-        costo del padre es mayor que el de la branch.
-
-        :return: float (0.0 si no hay cantidad o múltiples productos)
-        """
-        if not self or len(self.product_id) > 1:
-            return 0.0
-
-        move_valued_qty = sum(m._get_valued_qty() for m in self)
-        cogs_qty = quantity or move_valued_qty
-        if not cogs_qty:
-            return 0.0
-
-        parent_price_unit, branch_price_unit = self._get_branch_parent_unit_costs(
-            branch_company, parent_company, quantity
+    def _set_intra_group_fifo_value(self, root, at_move_date=False):
+        """A transfer inside the group takes nothing from the stack: it goes out at the
+        group's cost, not at the one of the oldest units."""
+        group_ids = root._get_cost_group().ids
+        transfers = self.sudo().search(
+            Domain("id", "in", self.filtered("is_out").ids) & self._get_intra_group_domain(group_ids)
         )
-        return (parent_price_unit - branch_price_unit) * cogs_qty
+        for move in transfers:
+            product = move.product_id.with_company(root)
+            price = product._run_fifo(at_date=move.date)[0][product.id] if at_move_date else product.standard_price
+            value = -price * move._get_valued_qty()
+            if move.value != value:
+                move.value = value
+                move._update_accounting_entries()
 
-    def _prepare_inventory_difference_lines(self, move, line, price_difference, diff_account):
+    def _get_group_fifo_replay_date(self, root, from_date):
+        """A receipt also gives its cost to the units any company sold without stock before it."""
+        boundary = from_date - timedelta(seconds=1)
+        for product in self.filtered("is_in").product_id.with_company(root)._with_group_cost_context():
+            stack = product._get_fifo_stack(at_date=boundary, allow_negative=True)[0]
+            from_date = min([from_date, *(move.date for move in stack if move.is_out)])
+        return from_date
+
+    def _get_group_cost_moves(self):
+        """Done moves that change the group's cost, by root company and costing method: the
+        receipts with average cost, and also the deliveries with FIFO."""
+        by_root = {}
+        for move in self.filtered(
+            lambda m: (m.is_in or m.is_out) and m.state == "done" and not m.product_id.lot_valuated
+        ):
+            root = move.company_id.root_id
+            if root == move.company_id and not root.child_ids:
+                continue
+            product = move.product_id.with_company(root)
+            if product.categ_id._get_shared_valuation(root) != "group_cost":
+                continue
+            if product.cost_method != "fifo" and not (product.cost_method == "average" and move.is_in):
+                continue
+            by_root.setdefault((root, product.cost_method), self.browse())
+            by_root[root, product.cost_method] |= move
+        return by_root
+
+    def _get_intra_group_domain(self, group_ids):
+        """Moves between companies of the group: transfers, sales and purchases between them.
+
+        A move belongs to one company and is chained to, or done with the partner of,
+        another company of the group; or it goes through the inter-company transit with no
+        partner; or it returns one of those. With a contact of a company the location
+        decides: through the inter-company transit it is a transfer, otherwise a sale.
         """
-        Construye el par balanceado de líneas (display_type='cogs') que asienta la
-        diferencia de costo padre/branch:
-
-        - una línea contra la cuenta de diferencia de precio de la categoría;
-        - otra contra la cuenta de valoración de stock del producto.
-
-        El par suma cero en amount_currency (asiento balanceado). Con price_difference
-        positivo (costo padre > branch): debita la cuenta de diferencia y acredita la
-        de valoración.
-
-        Nota contable: este asiento ajusta el residuo que queda en la cuenta de
-        valoración/interim por valuar la entrega al costo de la branch y el COGS al
-        costo del padre. La cuenta de diferencia es property_price_difference_account_id
-        de la categoría. Validar el signo/cuentas contra el asiento esperado.
-        """
-        accounts = line.product_id.product_tmpl_id.get_product_accounts(fiscal_pos=move.fiscal_position_id)
-        stock_account = accounts["stock_valuation"]
-        qty = line.quantity or 1.0
-        unit = price_difference / qty
-
-        base_vals = {
-            "name": (line.name or "")[:64],
-            "move_id": move.id,
-            "partner_id": move.commercial_partner_id.id,
-            "product_id": line.product_id.id,
-            "product_uom_id": line.product_uom_id.id,
-            "quantity": line.quantity,
-            "analytic_distribution": line.analytic_distribution,
-            "display_type": "cogs",
-            "tax_ids": [],
-            "cogs_origin_id": line.id,
-        }
-        return [
-            {**base_vals, "account_id": diff_account.id, "price_unit": unit, "amount_currency": price_difference},
-            {**base_vals, "account_id": stock_account.id, "price_unit": -unit, "amount_currency": -price_difference},
-        ]
-
-    def _get_parent_company_moves(self, parent_company):
-        """
-        Busca los movimientos de stock equivalentes en la compañía padre para
-        el producto de este move.
-
-        Se usa para calcular el costo FIFO/Average del padre cuando la branch
-        factura un producto compartido. La búsqueda intenta correlacionar el
-        move de la branch con el movimiento de recepción del padre usando el
-        origen del picking o la orden de venta como referencia cruzada.
-
-        :param parent_company: recordset res.company de la compañía padre
-        :return: recordset de stock.move de la compañía padre (puede ser vacío)
-        """
-        self.ensure_one()
-
-        # Buscar movimientos de entrada completados del mismo producto en el padre
-        domain = [
-            ("product_id", "=", self.product_id.id),
-            ("company_id", "=", parent_company.id),
-            ("state", "=", "done"),
-            ("is_in", "=", True),  # solo movimientos de entrada (recepciones, ajustes positivos)
-        ]
-
-        # Refinar la búsqueda usando referencias cruzadas cuando estén disponibles.
-        # El origen del picking (ej. número de PO) o la orden de venta permiten
-        # correlacionar movimientos de la branch con los del padre.
-        if self.picking_id and self.picking_id.origin:
-            domain.append(("picking_id.origin", "=", self.picking_id.origin))
-        elif self.sale_line_id and self.sale_line_id.order_id:
-            domain.append(("sale_line_id.order_id.name", "=", self.sale_line_id.order_id.name))
-
-        # sudo() necesario porque la branch puede no tener acceso directo a los
-        # moves de la compañía padre. Se limita a 10 resultados más recientes.
-        parent_moves = self.env["stock.move"].sudo().search(domain, limit=10, order="date desc")
-
-        return parent_moves
+        companies = self.env["res.company"].sudo().browse(group_ids)
+        transit = self.env.ref("stock.stock_location_inter_company", raise_if_not_found=False)
+        by_transit = Domain.FALSE
+        if transit:
+            by_transit = Domain("location_id", "child_of", transit.id) | Domain(
+                "location_dest_id", "child_of", transit.id
+            )
+        parts = []
+        for company in companies:
+            others = companies - company
+            if not others:
+                continue
+            partner_ids = others.partner_id.ids
+            parts.append(
+                Domain("company_id", "=", company.id)
+                & Domain.OR(
+                    [
+                        Domain("move_orig_ids", "any", [("company_id", "in", others.ids)]),
+                        Domain("move_dest_ids", "any", [("company_id", "in", others.ids)]),
+                        Domain("partner_id", "in", partner_ids),
+                        Domain("picking_id.partner_id", "in", partner_ids),
+                        by_transit
+                        & (
+                            Domain("partner_id.commercial_partner_id", "in", partner_ids)
+                            | Domain("picking_id.partner_id.commercial_partner_id", "in", partner_ids)
+                        ),
+                    ]
+                )
+            )
+        intra = Domain.OR(parts)
+        if parts:
+            intra |= (
+                Domain("company_id", "in", companies.ids)
+                & Domain("partner_id", "=", False)
+                & (Domain("picking_id", "=", False) | Domain("picking_id.partner_id", "=", False))
+                & by_transit
+            )
+        return intra | Domain("origin_returned_move_id", "any", intra)
