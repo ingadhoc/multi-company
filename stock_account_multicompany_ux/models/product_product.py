@@ -223,7 +223,7 @@ class ProductProduct(models.Model):
         boundary = from_date - timedelta(seconds=1) if from_date != datetime.min else from_date
         old_values = {move: move.value for move in group_products._get_group_outs(boundary)}
         res = super()._correct_inventory_valuation(from_date)
-        changed = self.env["stock.move"].sudo().union(*[m for m, value in old_values.items() if m.value != value])
+        changed = self.env["stock.move"].sudo().union([m for m, value in old_values.items() if m.value != value])
         changed._set_group_produced_value()
         return res | changed
 

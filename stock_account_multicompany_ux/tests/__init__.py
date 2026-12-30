@@ -5,3 +5,4 @@ from . import test_branch_shared_scope
 from . import test_branch_group_cost
 from . import test_group_cost_replay
 from . import test_group_cost_fifo
+from . import test_group_cost_closing
